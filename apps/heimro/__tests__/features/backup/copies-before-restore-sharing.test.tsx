@@ -495,10 +495,14 @@ describe('the file once the copies are deleted (#748)', () => {
     expect(screen.getByText(STILL_HOLDS)).toBeOnTheScreen();
   });
 
-  it('is not named if it holds the general support data and the write of the copies fails', async () => {
+  // What is left can be the general file or a part of the one with the copies (#767).
+  it('is named with the copies if their write fails after one of the general support data', async () => {
     await open([ONE, ONE, NONE], {
       ...deletingAll,
-      writeSupportData: thenFailing(WRITE_ERROR),
+      writeSupportData: jest
+        .fn<BackupService['writeSupportData']>()
+        .mockImplementationOnce((state) => Promise.resolve(fileFor(state, { databaseFiles: 1 })))
+        .mockRejectedValue(WRITE_ERROR),
       discardSupportData: () => Promise.resolve(false),
     });
     await press(CREATE);
@@ -508,6 +512,42 @@ describe('the file once the copies are deleted (#748)', () => {
     await shareNow(SHARE_ONE);
 
     expect(placeOf(FAILED_TITLE)).toBeGreaterThan(placeOf(SECTION));
+    expect(screen.getAllByText(NOT_DELETED)).toHaveLength(1);
+    expect(placeOf(NOT_DELETED_PART)).toBeGreaterThan(placeOf(SECTION));
+    // What the general file lacked says nothing about the copies.
+    expect(screen.queryByText(INCOMPLETE)).toBeNull();
+    await deleteNow(DELETE_ONE);
+    expect(screen.getByText(STILL_HOLDS)).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['is named if its first write fails and it cannot be deleted', false, 1],
+    ['is not named if its first write fails and nothing is left', true, 0],
+  ])('%s (#767)', async (_case, isDeleted, count) => {
+    await open([ONE, NONE], {
+      ...deletingAll,
+      writeSupportData: () => Promise.reject(WRITE_ERROR),
+      discardSupportData: () => Promise.resolve(isDeleted),
+    });
+    await shareNow(SHARE_ONE);
+    expect(screen.queryAllByText(NOT_DELETED)).toHaveLength(count);
+
+    await deleteNow(DELETE_ONE);
+
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
+    expect(screen.queryAllByText(STILL_HOLDS)).toHaveLength(count);
+  });
+
+  it('is not named with the copies if only the general support data was tried (#767)', async () => {
+    await open([ONE, ONE, NONE], {
+      ...deletingAll,
+      writeSupportData: () => Promise.reject(WRITE_ERROR),
+      discardSupportData: () => Promise.resolve(false),
+    });
+    await press(CREATE);
+
+    await shareNow(SHARE_DATA);
+
     expect(screen.getAllByText(NOT_DELETED)).toHaveLength(1);
     expect(placeOf(NOT_DELETED_PART)).toBeLessThan(placeOf(SECTION));
     await deleteNow(DELETE_ONE);

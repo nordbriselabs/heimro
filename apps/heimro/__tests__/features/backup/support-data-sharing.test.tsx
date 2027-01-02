@@ -435,6 +435,81 @@ describe('the file after a failed share (#748)', () => {
     expect(discardSupportData).toHaveBeenCalledTimes(2);
   });
 
+  describe('if the write fails and no file was named before (#767)', () => {
+    const failedWrite = () => Promise.reject(WRITE_ERROR);
+
+    it.each([
+      ['is said to be there if it cannot be deleted', false],
+      ['is not named if nothing of it is left', true],
+    ])('%s', async (_case, isDeleted) => {
+      const { calls } = await renderFailed({
+        writeSupportData: failedWrite,
+        discardSupportData: () => Promise.resolve(isDeleted),
+      });
+
+      await press(SHARE);
+
+      expect(calls).toEqual(['write snapshot-damaged']);
+      expect(screen.getByText(/ein unerwarteter Fehler/)).toBeOnTheScreen();
+      expect(screen.queryAllByText(STILL_THERE)).toHaveLength(isDeleted ? 0 : 1);
+      // Nothing is known about what a file nobody finished lacks.
+      expect(screen.queryByText(INCOMPLETE)).toBeNull();
+    });
+
+    it('is not named any more once a later try deletes it', async () => {
+      await renderFailed({
+        writeSupportData: failedWrite,
+        discardSupportData: jest
+          .fn<() => Promise<boolean>>()
+          .mockResolvedValueOnce(false)
+          .mockResolvedValue(true),
+      });
+      await press(SHARE);
+      expect(screen.getByText(STILL_THERE)).toBeOnTheScreen();
+
+      await press(SHARE);
+
+      expect(screen.queryByText(STILL_THERE)).toBeNull();
+    });
+
+    it('is named if an operation hangs before its delete ran, until that delete succeeds', async () => {
+      const discarded = deferred<boolean>();
+      await renderFailed({
+        writeSupportData: jest
+          .fn<() => Promise<WrittenSupportData>>()
+          .mockRejectedValueOnce(WRITE_ERROR)
+          .mockRejectedValue(new CheckStuckError()),
+        discardSupportData: () => discarded.promise,
+      });
+      await press(SHARE);
+      expect(screen.queryByText(STILL_THERE)).toBeNull();
+
+      await press(SHARE);
+
+      expect(screen.getByText(/reagiert nicht mehr/)).toBeOnTheScreen();
+      expect(screen.getByText(STILL_THERE)).toBeOnTheScreen();
+      discarded.resolve(true);
+      await settle();
+      expect(screen.queryByText(STILL_THERE)).toBeNull();
+    });
+
+    it('is not named on the next visit if its delete ends after the user left', async () => {
+      const discarded = deferred<boolean>();
+      await renderFailed({
+        writeSupportData: failedWrite,
+        discardSupportData: () => discarded.promise,
+      });
+      await press(SHARE);
+      await blur();
+      await refocus();
+
+      discarded.resolve(false);
+      await settle();
+
+      expect(screen.queryByText(STILL_THERE)).toBeNull();
+    });
+  });
+
   // A second delete could run after the user came back and take away the file of the new visit.
   it('is deleted only once if the user left before the share failed', async () => {
     let fail = (): void => undefined;
@@ -566,7 +641,7 @@ describe('support data that could not be written', () => {
     expect(screen.getByRole('button', { name: /^Backup vom .* löschen$/ })).toBeOnTheScreen();
     await press('Speicher verwalten');
     expect(openStorageSettings).toHaveBeenCalledTimes(1);
-    expect(calls).toEqual(['write snapshot-damaged']);
+    expect(calls).toEqual(['write snapshot-damaged', 'discard']);
   });
 
   it('leaves out the storage button where the platform cannot open the settings', async () => {

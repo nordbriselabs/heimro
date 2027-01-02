@@ -28,6 +28,7 @@ import { CheckStuckError, checkIsStuck, rejectIfStuck } from './stuck-check';
 import {
   discardSupportData,
   removeSupportData,
+  SupportFolderUnexpectedError,
   writeSupportData,
   type SupportDataFiles,
   type SupportDataState,
@@ -151,11 +152,12 @@ function unlessStuckUnderLock(lock: DataLock): DataLock {
 }
 
 /**
- * Deletes the support data when the user leaves the screen or it could not be shared, after a write
+ * Deletes the support data when the user leaves the screen or it could not be written or shared, after a write
  * still running. Loads `FileStat`, so nothing is deleted through a link (`removeSupportData`). Never
  * rejects: a failure is logged in development builds, and the next start tries again.
  *
- * @returns whether everything is gone; if not, the file may still be there.
+ * @returns whether every support data file is gone, finished or partial; if not, one may still be there. An
+ *   entry support data never wrote stays and does not count: every known one is deleted then (#767).
  */
 export async function discardLiveSupportData(): Promise<boolean> {
   try {
@@ -163,7 +165,7 @@ export async function discardLiveSupportData(): Promise<boolean> {
     return true;
   } catch (error) {
     reportInDevelopment(error);
-    return false;
+    return error instanceof SupportFolderUnexpectedError && error.reason === 'unknown-entry';
   }
 }
 

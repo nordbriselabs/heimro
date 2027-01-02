@@ -2461,7 +2461,7 @@ export const de = {
     // does writing another one, such as that of the copies from before a restore.
     shared:
       'Heimro löscht die Datei für den Support, sobald diese Seite verlassen oder eine andere Datei für den Support erstellt wird. Deshalb die Seite erst verlassen, wenn die Datei am Ziel angekommen ist, und auch erst dann etwas anderes für den Support teilen.',
-    // Deleting the file failed or cannot run, after it could not be shared or replaced (#748).
+    // Deleting the file failed or cannot run, after it could not be shared, replaced (#748) or written (#767).
     notDeleted:
       'Die Datei für den Support liegt vielleicht noch auf diesem Gerät. Sie ist nicht verschlüsselt. Heimro löscht sie, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
     // The file lacks something that is on the device (ADR-0050).
