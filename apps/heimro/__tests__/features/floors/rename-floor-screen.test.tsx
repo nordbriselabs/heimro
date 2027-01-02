@@ -16,6 +16,8 @@ jest.mock('expo-router', () => ({
   useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
     '../../../test-support/fake-focus',
   ).fakeUseFocusEffect,
+  // Nothing to hold back without a navigator; leaving-forms.test.tsx tests the question with one.
+  usePreventRemove: () => () => undefined,
 }));
 
 const HOUSE_ID = '01900000-0000-7000-8000-0000000000a1';
@@ -105,7 +107,7 @@ describe('RenameFloorScreen', () => {
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
-  it('goes back on "Neu laden" when the floor is gone meanwhile', async () => {
+  it('says on "Neu laden" that the floor is deleted, and keeps the input (#756)', async () => {
     const floors = store();
     await renderScreen(floors);
     floors.removeFloor(GROUND_ID);
@@ -115,7 +117,10 @@ describe('RenameFloorScreen', () => {
     expect(screen.getByText(/Der Eintrag ist nicht mehr vorhanden/)).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
-    expect(router.back).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('header', { name: 'Eintrag gelöscht' })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: SAVE })).toBeNull();
+    expect(screen.getByLabelText('Name').props.value).toBe('EG');
+    expect(router.back).not.toHaveBeenCalled();
   });
 
   it('says that the floor is gone for an unknown floor ID', async () => {

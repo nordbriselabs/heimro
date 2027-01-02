@@ -23,6 +23,8 @@ jest.mock('expo-router', () => ({
   useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
     '../../../test-support/fake-focus',
   ).fakeUseFocusEffect,
+  // Used by the name form of the step "Erster Raum", which never asks.
+  usePreventRemove: () => () => undefined,
 }));
 
 const SAVE = 'Zuhause anlegen';

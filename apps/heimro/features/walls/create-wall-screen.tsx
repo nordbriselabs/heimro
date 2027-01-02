@@ -15,6 +15,7 @@ import { unusedNameSuggestions } from '../floors/floor-name-suggestions';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { RoomNameForm } from '../rooms/room-name-form';
+import { readStoredName } from '../rooms/save-room';
 import { createWallInRoom, recheckCreatedWall } from './save-wall';
 import { readWalls } from './wall-list';
 import { wallNameIssueText } from './wall-name-issue';
@@ -75,6 +76,7 @@ function CreateWallForm({
       nameIssueText={(issue) => wallNameIssueText(issue, { t, formatNumber: format.number })}
       save={(name) => createWallInRoom(access.repositories, { ...target, name })}
       recheck={() => recheckCreatedWall(access.repositories, target)}
+      readStored={() => readStoredName(() => access.repositories.wall.findById(wallId), '')}
       leave={() => router.back()}
     />
   );

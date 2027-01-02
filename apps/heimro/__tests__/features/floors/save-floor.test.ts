@@ -8,6 +8,7 @@ import {
   recheckRenamedFloor,
   renameFloor,
 } from '../../../features/floors/save-floor';
+import { EntryDeletedError } from '../../../services/data-access/entry-deleted';
 import { fakeFloorStore } from '../../../test-support/fake-floor-store';
 import { syntheticFloor, syntheticProperty } from '../../../test-support/fake-read-access';
 
@@ -192,11 +193,14 @@ describe('recheckRenamedFloor', () => {
     expect(recheckRenamedFloor(store().access.repositories, GROUND_ID)).toEqual({ kind: 'stay' });
   });
 
-  it('leaves when the floor is gone', () => {
+  it('says that the floor is deleted, not that it can be left (#756)', () => {
     const floors = store();
     floors.removeFloor(GROUND_ID);
 
-    expect(recheckRenamedFloor(floors.access.repositories, GROUND_ID)).toEqual({ kind: 'leave' });
+    expect(recheckRenamedFloor(floors.access.repositories, GROUND_ID)).toEqual({
+      kind: 'failed',
+      error: new EntryDeletedError(),
+    });
   });
 
   it('returns a failed read instead of throwing', () => {

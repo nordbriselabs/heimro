@@ -14,6 +14,7 @@ import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { RoomNameForm } from '../rooms/room-name-form';
+import { readStoredName } from '../rooms/save-room';
 import { floorNameIssueText } from './floor-name-issue';
 import { FLOOR_NAME_SUGGESTIONS, unusedNameSuggestions } from './floor-name-suggestions';
 import { readFloors } from './floor-order';
@@ -76,6 +77,7 @@ function CreateFloorForm({
       nameIssueText={(issue) => floorNameIssueText(issue, { t, formatNumber: format.number })}
       save={(name) => createFloorOfProperty(access.repositories, { ...target, name })}
       recheck={() => recheckCreatedFloor(access.repositories, target)}
+      readStored={() => readStoredName(() => access.repositories.floor.findById(floorId), '')}
       leave={() => router.back()}
     />
   );

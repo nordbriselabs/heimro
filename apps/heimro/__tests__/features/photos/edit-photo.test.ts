@@ -3,7 +3,12 @@
 import { describe, expect, it } from '@jest/globals';
 import { DatabaseError } from '@nordbrise/home-core';
 
-import { recheckPhotoEdit, savePhotoEdit } from '../../../features/photos/edit-photo';
+import {
+  readStoredPhotoEdit,
+  recheckPhotoEdit,
+  savePhotoEdit,
+} from '../../../features/photos/edit-photo';
+import { EntryDeletedError } from '../../../services/data-access/entry-deleted';
 import { fakePhotoEditStore } from '../../../test-support/fake-photo-edit-store';
 import { syntheticPhoto } from '../../../test-support/fake-read-access';
 
@@ -133,6 +138,24 @@ describe('savePhotoEdit', () => {
   });
 });
 
+describe('readStoredPhotoEdit', () => {
+  it('reads note and stage as the form shows them, an empty note for none', () => {
+    const read = (note: string | null) =>
+      readStoredPhotoEdit(storeWithPhoto(note).access.repositories, PHOTO_ID);
+
+    expect(read('Steckdose links')).toEqual({ note: 'Steckdose links', stage: 'shell' });
+    expect(read(null)).toEqual({ note: '', stage: 'shell' });
+  });
+
+  it('answers null if the photo is gone or cannot be read', () => {
+    const store = storeWithPhoto();
+    expect(readStoredPhotoEdit(store.access.repositories, MISSING_ID)).toBeNull();
+
+    store.queueReadFailure(new DatabaseError({ code: 'read-failed', entity: 'photo' }));
+    expect(readStoredPhotoEdit(store.access.repositories, PHOTO_ID)).toBeNull();
+  });
+});
+
 describe('recheckPhotoEdit', () => {
   const request = { photoId: PHOTO_ID, note: ' Kabel verputzt ', stage: 'finished' } as const;
 
@@ -175,11 +198,14 @@ describe('recheckPhotoEdit', () => {
     ).toEqual({ kind: 'not-saved' });
   });
 
-  it('leaves when the photo is gone', () => {
+  it('says that the photo is deleted, not that it can be left (#756)', () => {
     const store = storeWithPhoto();
     store.trash(PHOTO_ID);
 
-    expect(recheckPhotoEdit(store.access.repositories, request)).toEqual({ kind: 'leave' });
+    expect(recheckPhotoEdit(store.access.repositories, request)).toEqual({
+      kind: 'failed',
+      error: new EntryDeletedError(),
+    });
   });
 
   it('returns a failed read as failed', () => {

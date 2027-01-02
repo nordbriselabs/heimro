@@ -15,14 +15,19 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
+import { EntryDeletedError } from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 
-/** One save: the Photo, the note as typed and the chosen stage. */
-export interface PhotoEditRequest {
-  readonly photoId: EntityId;
+/** The form's content: the note as typed and the chosen stage. */
+export interface PhotoEditInput {
   /** The note as typed; blank clears it (`null` is sent), `home-core` cleans the rest. */
   readonly note: string;
   readonly stage: PhotoStage;
+}
+
+/** One save: the Photo and its new note and stage. */
+export interface PhotoEditRequest extends PhotoEditInput {
+  readonly photoId: EntityId;
 }
 
 /** The outcome of one save, discriminated by `kind`. */
@@ -41,12 +46,12 @@ export type PhotoSaveOutcome =
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /**
- * What "Neu laden" found after an uncertain or refused save: the Photo is gone (`leave`, as saving
- * again cannot help), it already holds the input (`saved`, the earlier try landed), it does not
- * (`not-saved`, so saving again is the step), or the read failed.
+ * What "Neu laden" found after an uncertain or refused save: the Photo already holds the input
+ * (`saved`, the earlier try landed), it does not (`not-saved`, so saving again is the step), or the
+ * read failed. A deleted Photo is `failed` with `EntryDeletedError`: the form says so and keeps the
+ * input (#756).
  */
 export type PhotoRecheck =
-  | { readonly kind: 'leave' }
   | { readonly kind: 'saved' }
   | { readonly kind: 'not-saved' }
   | { readonly kind: 'failed'; readonly error: unknown };
@@ -74,9 +79,9 @@ export function savePhotoEdit(
 }
 
 /**
- * After an uncertain or refused save: reads the Photo of `request` and tells whether it is gone,
- * already holds the typed note and the chosen stage, or does not. Never throws: a failed read
- * comes back as `failed`.
+ * After an uncertain or refused save: reads the Photo of `request` and tells whether it already
+ * holds the typed note and the chosen stage, or does not. Never throws: a failed read comes back as
+ * `failed`, and so does a deleted Photo.
  */
 export function recheckPhotoEdit(
   repositories: Pick<Repositories, 'photo'>,
@@ -88,8 +93,29 @@ export function recheckPhotoEdit(
   } catch (error: unknown) {
     return { kind: 'failed', error };
   }
-  if (stored === null) return { kind: 'leave' };
+  if (stored === null) return { kind: 'failed', error: new EntryDeletedError() };
   return holdsInput(stored, request) ? { kind: 'saved' } : { kind: 'not-saved' };
+}
+
+/** Note and stage as the form shows them: an empty note for none. */
+export function photoEditInput(photo: Pick<Photo, 'note' | 'stage'>): PhotoEditInput {
+  return { note: photo.note ?? '', stage: photo.stage };
+}
+
+/**
+ * The Photo `photoId` as the form would show it now, or null if it is gone or cannot be read. Never
+ * throws: the save and "Neu laden" are what explains such an error.
+ */
+export function readStoredPhotoEdit(
+  repositories: Pick<Repositories, 'photo'>,
+  photoId: EntityId,
+): PhotoEditInput | null {
+  try {
+    const stored = repositories.photo.findById(photoId);
+    return stored === null ? null : photoEditInput(stored);
+  } catch {
+    return null;
+  }
 }
 
 /**

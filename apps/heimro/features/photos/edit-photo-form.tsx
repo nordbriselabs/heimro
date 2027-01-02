@@ -2,7 +2,8 @@
  * The form of "Foto bearbeiten" (spec F2; #190): a Photo's optional, multi-line note and its stage.
  * An error keeps the input and says what now (`apps/heimro/CLAUDE.md` → "Error messages"); after a
  * save the screen is left, and the wall detail below reads again and shows the Photo in its new
- * stage. "Abbrechen" leaves without writing.
+ * stage. "Abbrechen" leaves without writing. Every way out but a save asks before it drops changed
+ * input (`useDiscardChanges`, #756).
  */
 import type { Photo, PhotoStage } from '@nordbrise/home-core';
 import { useContext, useState, type ReactNode } from 'react';
@@ -27,7 +28,14 @@ import {
   useAnnouncement,
 } from '../ui/save-failure';
 import { useSaveLock } from '../ui/save-lock';
-import type { PhotoRecheck, PhotoSaveOutcome } from './edit-photo';
+import { useDiscardChanges } from '../ui/use-discard-changes';
+import { useStoredInput } from '../ui/use-stored-input';
+import {
+  photoEditInput,
+  type PhotoEditInput,
+  type PhotoRecheck,
+  type PhotoSaveOutcome,
+} from './edit-photo';
 import { noteIssueText, stageIssueText } from './photo-edit-issue';
 import { StageChoice } from './stage-choice';
 
@@ -37,11 +45,8 @@ const MIN_TOUCH_TARGET = 48;
 /** Room for about four lines of note before the field scrolls. */
 const NOTE_MIN_HEIGHT = 4 * 24;
 
-/** What one save gets: the note as typed and the chosen stage. */
-export interface PhotoEditInput {
-  readonly note: string;
-  readonly stage: PhotoStage;
-}
+/** The fields compared with what is stored. */
+const PHOTO_EDIT_FIELDS = ['note', 'stage'] as const;
 
 /** Props of `EditPhotoForm`. */
 export interface EditPhotoFormProps {
@@ -51,25 +56,46 @@ export interface EditPhotoFormProps {
   readonly save: (input: PhotoEditInput) => PhotoSaveOutcome;
   /** "Neu laden": checks whether the stored Photo holds the input after an uncertain save. */
   readonly recheck: (input: PhotoEditInput) => PhotoRecheck;
-  /** Leaves the screen, once: after a save, or when `recheck` finds it saved or gone. */
+  /** What is stored now, or null if nobody can say; read after a save that did not succeed. */
+  readonly readStored: () => PhotoEditInput | null;
+  /** Leaves the screen, once: after a save, or when `recheck` finds it saved. */
   readonly leave: () => void;
-  /** "Abbrechen": leaves the screen without writing. */
+  /** "Abbrechen": leaves the screen without writing; the form asks first if input would go. */
   readonly cancel: () => void;
 }
 
 /** The form; it keeps the typed note and the chosen stage across tries. */
-export function EditPhotoForm({ photo, save, recheck, leave, cancel }: EditPhotoFormProps) {
+export function EditPhotoForm({
+  photo,
+  save,
+  recheck,
+  readStored,
+  leave,
+  cancel,
+}: EditPhotoFormProps) {
   const { t } = useTranslation();
-  const [note, setNote] = useState(photo.note ?? '');
-  const [stage, setStage] = useState<PhotoStage>(photo.stage);
-  const lock = useSaveLock<PhotoSaveOutcome>({ leave });
+  const [start] = useState(() => photoEditInput(photo));
+  const [note, setNote] = useState(start.note);
+  const [stage, setStage] = useState<PhotoStage>(start.stage);
+  const stored = useStoredInput({ start, fields: PHOTO_EDIT_FIELDS, read: readStored });
+  const lock = useSaveLock<PhotoSaveOutcome>({
+    leave: () => {
+      allowLeaving();
+      leave();
+    },
+  });
   const { outcome, failure } = lock;
+  const allowLeaving = useDiscardChanges({
+    changed: lock.maybeSaved || stored.differsFrom({ note, stage }),
+    maybeSaved: lock.maybeSaved,
+  });
 
   const submit = () => {
     if (!lock.mayWrite()) return;
     const result = save({ note, stage });
     lock.show(result);
     if (result.kind === 'saved') lock.leaveOnce();
+    else stored.readAgain();
   };
 
   const changeNote = (typed: string) => {
@@ -87,7 +113,12 @@ export function EditPhotoForm({ photo, save, recheck, leave, cancel }: EditPhoto
     }
   };
 
-  const reload = () => lock.recheck(() => recheck({ note, stage }));
+  const reload = () =>
+    lock.recheck(() => {
+      const checked = recheck({ note, stage });
+      if (checked.kind === 'not-saved') stored.readAgain();
+      return checked;
+    });
 
   const issueDeps = { t, formatNumber: format.number };
   const noteIssue =

@@ -16,7 +16,7 @@ import { RouteEntityScreen } from '../objects/route-entity-screen';
 import { ROOM_NAME_SUGGESTIONS } from './room-name-suggestions';
 import { RoomNameForm } from './room-name-form';
 import { roomNameIssueText } from './room-name-issue';
-import { createRoomOnFloor, recheckCreatedRoom } from './save-room';
+import { createRoomOnFloor, readStoredName, recheckCreatedRoom } from './save-room';
 
 /** Module level, so the screen's lookup runs once per ID, not on every render. */
 const findFloor: FindEntity<Floor> = (repositories, id) => repositories.floor.findById(id);
@@ -68,6 +68,7 @@ function CreateRoomForm({
       nameIssueText={(issue) => roomNameIssueText(issue, { t, formatNumber: format.number })}
       save={(name) => createRoomOnFloor(access.repositories, { ...target, name })}
       recheck={() => recheckCreatedRoom(access.repositories, target)}
+      readStored={() => readStoredName(() => access.repositories.room.findById(roomId), '')}
       leave={() => router.back()}
     />
   );

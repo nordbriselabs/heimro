@@ -4,7 +4,9 @@
  * "Wand anlegen" (F1 point 4), since Floors, Rooms and Walls share the name rule and the way a
  * save is checked: a name field and, when creating, name suggestions that save with one tap. An
  * error keeps the input and says what now (`apps/heimro/CLAUDE.md` → "Error messages"); after a
- * save the screen is left, and the screen below reads again (`useReloadOnReturn`).
+ * save the screen is left, and the screen below reads again (`useReloadOnReturn`). Other ways out of
+ * these screens ask before they drop a changed name (`useDiscardChanges`, #756). The onboarding's
+ * step "Erster Raum" shows the form too and never asks (`RoomNameFormProps.readStored`).
  */
 import type { ValidationIssue } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
@@ -22,10 +24,15 @@ import {
 } from '../ui/save-failure';
 import { useSaveLock } from '../ui/save-lock';
 import { SuggestionChips } from '../ui/suggestion-chips';
+import { useDiscardChanges } from '../ui/use-discard-changes';
+import { useStoredInput } from '../ui/use-stored-input';
 import type { RoomRecheck, RoomSaveOutcome } from './save-room';
 
 /** Android's minimum touch target, as in `ActionButton`. */
 const MIN_TOUCH_TARGET = 48;
+
+/** The field compared with what is stored. */
+const NAME_FIELDS = ['name'] as const;
 
 /** The label of the name field: the one of the screen that shows the form. */
 type NameLabelKey = Extract<
@@ -91,6 +98,13 @@ export interface RoomNameFormProps {
    * typed now.
    */
   readonly recheck: (name: string) => RoomRecheck;
+  /**
+   * The name stored now, or null if nobody can say (`readStoredName`); read after a save that did
+   * not succeed, so the question before leaving knows whether input would go. `never-asks` for the
+   * onboarding's step: it is part of the overview, not a page to go back from, and "Überspringen"
+   * says what it does.
+   */
+  readonly readStored: (() => string | null) | 'never-asks';
   /** Leaves the screen, once: after a save, or when `recheck` says so. */
   readonly leave: () => void;
 }
@@ -107,18 +121,37 @@ export function RoomNameForm({
   nameIssueText,
   save,
   recheck,
+  readStored,
   leave,
 }: RoomNameFormProps) {
   const { t } = useTranslation();
   const [name, setName] = useState(initialName);
-  const lock = useSaveLock<RoomSaveOutcome>({ leave });
+  const stored = useStoredInput({
+    start: { name: initialName },
+    fields: NAME_FIELDS,
+    read: () => {
+      const storedName = readStored === 'never-asks' ? null : readStored();
+      return storedName === null ? null : { name: storedName };
+    },
+  });
+  const lock = useSaveLock<RoomSaveOutcome>({
+    leave: () => {
+      allowLeaving();
+      leave();
+    },
+  });
   const { outcome, failure } = lock;
+  const allowLeaving = useDiscardChanges({
+    changed: readStored !== 'never-asks' && (lock.maybeSaved || stored.differsFrom({ name })),
+    maybeSaved: lock.maybeSaved,
+  });
 
   const submit = (typed: string) => {
     if (!lock.mayWrite()) return;
     const result = save(typed);
     lock.show(result);
     if (result.kind === 'saved') lock.leaveOnce();
+    else stored.readAgain();
   };
 
   const pickSuggestion = (suggestion: string) => {
@@ -133,7 +166,12 @@ export function RoomNameForm({
     if (outcome?.kind === 'invalid-name') lock.show(null);
   };
 
-  const reload = () => lock.recheck(() => recheck(name));
+  const reload = () =>
+    lock.recheck(() => {
+      const checked = recheck(name);
+      if (checked.kind === 'not-saved' || checked.kind === 'stay') stored.readAgain();
+      return checked;
+    });
 
   // Button, suggestions and keyboard follow one rule (`useSaveLock`), so no path saves while
   // "Neu laden" or a restart is the step.

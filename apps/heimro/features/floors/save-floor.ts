@@ -8,6 +8,7 @@
  */
 import type { EntityId, ValidationError, ValidationIssue } from '@nordbrise/home-core';
 
+import { EntryDeletedError } from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import type { RoomRecheck, RoomSaveOutcome } from '../rooms/save-room';
 
@@ -89,26 +90,33 @@ export function recheckCreatedFloor(
   request: Pick<NewFloorRequest, 'floorId' | 'propertyId'>,
 ): RoomRecheck {
   return recheck(() => {
-    if (repositories.floor.findById(request.floorId) !== null) return true;
-    return repositories.property.findById(request.propertyId) === null;
+    if (repositories.floor.findById(request.floorId) !== null) return { kind: 'leave' };
+    return repositories.property.findById(request.propertyId) === null
+      ? { kind: 'leave' }
+      : { kind: 'stay' };
   });
 }
 
 /**
- * After an uncertain or refused rename: leaves if the Floor is gone; stays otherwise, as saving
- * the name again is safe whether or not the first try landed.
+ * After an uncertain or refused rename: `failed` with `EntryDeletedError` if the Floor is gone, so
+ * the form says so and keeps the input (#756); stays otherwise, as saving the name again is safe
+ * whether or not the first try landed.
  */
 export function recheckRenamedFloor(
   repositories: Pick<Repositories, 'floor'>,
   floorId: EntityId,
 ): RoomRecheck {
-  return recheck(() => repositories.floor.findById(floorId) === null);
+  return recheck(() =>
+    repositories.floor.findById(floorId) === null
+      ? { kind: 'failed', error: new EntryDeletedError() }
+      : { kind: 'stay' },
+  );
 }
 
 /** Runs the reads of a recheck; a thrown error comes back as `failed`. */
-function recheck(shouldLeave: () => boolean): RoomRecheck {
+function recheck(read: () => RoomRecheck): RoomRecheck {
   try {
-    return shouldLeave() ? { kind: 'leave' } : { kind: 'stay' };
+    return read();
   } catch (error: unknown) {
     return { kind: 'failed', error };
   }

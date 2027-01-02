@@ -6,7 +6,8 @@ import { DatabaseError } from '@nordbrise/home-core';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
-import { EditPhotoForm, type PhotoEditInput } from '../../../features/photos/edit-photo-form';
+import type { PhotoEditInput } from '../../../features/photos/edit-photo';
+import { EditPhotoForm } from '../../../features/photos/edit-photo-form';
 import { EditPhotoScreen, editPhotoHref } from '../../../features/photos/edit-photo-screen';
 import type { DataAccess } from '../../../services/data-access/data-access';
 import { DataAccessProvider } from '../../../services/data-access/data-access-context';
@@ -21,6 +22,8 @@ jest.mock('expo-router', () => ({
   useFocusEffect: jest.requireActual<typeof import('../../../test-support/fake-focus')>(
     '../../../test-support/fake-focus',
   ).fakeUseFocusEffect,
+  // Nothing to hold back without a navigator; leaving-forms.test.tsx tests the question with one.
+  usePreventRemove: () => () => undefined,
 }));
 
 const WALL_ID = '01900000-0000-7000-8000-000000000002';
@@ -198,7 +201,7 @@ describe('EditPhotoScreen', () => {
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
-  it('goes back on "Neu laden" when the photo went to the trash meanwhile', async () => {
+  it('says on "Neu laden" that the photo is deleted, and keeps the input (#756)', async () => {
     const store = storeWithPhoto();
     await renderScreen(store.access);
     // Moved to the trash on another screen while this one was open.
@@ -214,7 +217,10 @@ describe('EditPhotoScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
-    expect(router.back).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('header', { name: 'Eintrag gelöscht' })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: SAVE })).toBeNull();
+    expect(noteValue()).toBe('Neu');
+    expect(router.back).not.toHaveBeenCalled();
   });
 
   it('after an uncertain save that landed, goes back on "Neu laden" without a second write', async () => {
@@ -310,6 +316,7 @@ describe('EditPhotoForm', () => {
         photo={{ note: null, stage: 'shell' }}
         save={save}
         recheck={() => ({ kind: 'not-saved' })}
+        readStored={() => ({ note: '', stage: 'shell' })}
         leave={jest.fn()}
         cancel={jest.fn()}
       />,

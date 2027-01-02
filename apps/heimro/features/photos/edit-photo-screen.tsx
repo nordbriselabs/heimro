@@ -10,7 +10,7 @@ import { router } from 'expo-router';
 import type { ReadyDataAccess } from '../../services/data-access/data-access';
 import type { FindEntity, RouteParam } from '../objects/route-entity';
 import { RouteEntityScreen } from '../objects/route-entity-screen';
-import { recheckPhotoEdit, savePhotoEdit } from './edit-photo';
+import { readStoredPhotoEdit, recheckPhotoEdit, savePhotoEdit } from './edit-photo';
 import { EditPhotoForm } from './edit-photo-form';
 
 /** The route of "Foto bearbeiten"; `photoId` is filled in with the Photo's. */
@@ -57,6 +57,7 @@ function PhotoEditor({
       photo={photo}
       save={(input) => savePhotoEdit(access.repositories, { photoId: photo.id, ...input })}
       recheck={(input) => recheckPhotoEdit(access.repositories, { photoId: photo.id, ...input })}
+      readStored={() => readStoredPhotoEdit(access.repositories, photo.id)}
       leave={() => router.back()}
       cancel={() => router.back()}
     />

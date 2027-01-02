@@ -136,6 +136,7 @@ function FirstRoomForm({ access, floors, startFloor, onCreated, onGone }: FirstR
         isStored.current = found.kind === 'saved';
         return found;
       }}
+      readStored="never-asks"
       leave={() => (isStored.current ? onCreated(roomId) : onGone())}
     />
   );

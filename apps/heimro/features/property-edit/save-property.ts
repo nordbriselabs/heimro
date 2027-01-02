@@ -14,15 +14,20 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
+import { EntryDeletedError } from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 
-/** One save: the Property and the two fields as typed. */
-export interface PropertyEditRequest {
-  readonly propertyId: EntityId;
+/** The form's content: the two fields as typed. */
+export interface PropertyEditInput {
   /** The name as typed; `home-core` cleans and checks it. */
   readonly name: string;
   /** The address as typed; blank clears it (`null` is stored), `home-core` cleans the rest. */
   readonly address: string;
+}
+
+/** One save: the Property and its new name and address. */
+export interface PropertyEditRequest extends PropertyEditInput {
+  readonly propertyId: EntityId;
 }
 
 /** The outcome of one save, discriminated by `kind`. */
@@ -41,12 +46,12 @@ export type PropertySaveOutcome =
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /**
- * What "Neu laden" found after an uncertain or refused save: the Property is gone (`leave`, as
- * saving again cannot help), it already holds the input (`saved`, the earlier try landed), it does
- * not (`not-saved`, so saving again is the step), or the read failed.
+ * What "Neu laden" found after an uncertain or refused save: the Property already holds the input
+ * (`saved`, the earlier try landed), it does not (`not-saved`, so saving again is the step), or the
+ * read failed. A deleted Property is `failed` with `EntryDeletedError`: the form says so and keeps
+ * the input (#756).
  */
 export type PropertyRecheck =
-  | { readonly kind: 'leave' }
   | { readonly kind: 'saved' }
   | { readonly kind: 'not-saved' }
   | { readonly kind: 'failed'; readonly error: unknown };
@@ -73,9 +78,9 @@ export function saveProperty(
 }
 
 /**
- * After an uncertain or refused save: reads the Property of `request` and tells whether it is
- * gone, already holds the typed name and address, or does not. Never throws: a failed read comes
- * back as `failed`.
+ * After an uncertain or refused save: reads the Property of `request` and tells whether it already
+ * holds the typed name and address, or does not. Never throws: a failed read comes back as
+ * `failed`, and so does a deleted Property.
  */
 export function recheckProperty(
   repositories: Pick<Repositories, 'property'>,
@@ -87,8 +92,29 @@ export function recheckProperty(
   } catch (error: unknown) {
     return { kind: 'failed', error };
   }
-  if (stored === null) return { kind: 'leave' };
+  if (stored === null) return { kind: 'failed', error: new EntryDeletedError() };
   return holdsInput(stored, request) ? { kind: 'saved' } : { kind: 'not-saved' };
+}
+
+/** Name and address as the form shows them: an empty address for none. */
+export function propertyEditInput(property: Pick<Property, 'name' | 'address'>): PropertyEditInput {
+  return { name: property.name, address: property.address ?? '' };
+}
+
+/**
+ * The Property `propertyId` as the form would show it now, or null if it is gone or cannot be read.
+ * Never throws: the save and "Neu laden" are what explains such an error.
+ */
+export function readStoredPropertyEdit(
+  repositories: Pick<Repositories, 'property'>,
+  propertyId: EntityId,
+): PropertyEditInput | null {
+  try {
+    const stored = repositories.property.findById(propertyId);
+    return stored === null ? null : propertyEditInput(stored);
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -1,8 +1,8 @@
 /**
- * What a form last read as stored (#600, #603), shared by the forms of a contact, a device and a
- * document. A save that reported an error may have landed, so what is stored can differ from what
- * the form started with: the form reads it again after every save that did not succeed and compares
- * the input with that, not with its start.
+ * What a form last read as stored (#600, #603), shared by the forms that ask before they drop input
+ * (`use-discard-changes.ts`). A save that reported an error may have landed, so what is stored can
+ * differ from what the form started with: the form reads it again after every save that did not
+ * succeed and compares the input with that, not with its start.
  */
 import { useState } from 'react';
 
