@@ -29,6 +29,8 @@ interface FakePlatform {
   readonly broken: Set<string>;
   /** Entries whose `name` expo-file-system throws for. */
   readonly undecodable: Set<string>;
+  /** Files the native `unlink` throws for. */
+  readonly undeletable: Set<string>;
   readonly calls: string[];
   availableDiskSpace: number | null;
 }
@@ -41,6 +43,7 @@ jest.mock('expo', () => {
     unreadable: new Set(),
     broken: new Set(),
     undecodable: new Set(),
+    undeletable: new Set(),
     calls: [],
     availableDiskSpace: null,
   };
@@ -71,6 +74,7 @@ jest.mock('expo', () => {
         unlink: (path: string) => {
           fake.calls.push(`native.unlink ${path}`);
           if (!(fake.tree.get(path) instanceof Uint8Array)) throw new Error('fake: no file');
+          if (fake.undeletable.has(path)) throw new Error(`fake: EIO ${path}`);
           fake.tree.delete(path);
         },
         removeEmptyDirectory: (path: string) => {
@@ -192,6 +196,7 @@ beforeEach(() => {
   fake.unreadable.clear();
   fake.broken.clear();
   fake.undecodable.clear();
+  fake.undeletable.clear();
   fake.calls.length = 0;
   fake.availableDiskSpace = 1_000_000_000;
   for (const folder of ['/app', '/app/Documents', '/app/Documents/data', '/app/Caches']) {
@@ -365,6 +370,46 @@ describe('discardLiveSupportData', () => {
     await expect(discardLiveSupportData()).resolves.toBe(true);
 
     expect([...fake.tree.keys()].filter((key) => key.startsWith(SUPPORT))).toEqual([]);
+  });
+
+  it('says that a partial file may be left if neither the write nor any delete worked (#767)', async () => {
+    const { File } = jest.requireMock<{ File: { prototype: { rename(name: string): void } } }>(
+      'expo-file-system',
+    );
+    jest.spyOn(File.prototype, 'rename').mockImplementation(() => {
+      throw new Error(`fake: cannot rename ${ZIP}`);
+    });
+    fake.undeletable.add(`${ZIP}.partial`);
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const error = await writeLiveSupportData('snapshot-damaged').catch((reason: unknown) => reason);
+
+    expect(error).toBeInstanceOf(SupportDataError);
+    expect(`${String(error)} ${JSON.stringify(error)}`).not.toContain('/');
+    await expect(discardLiveSupportData()).resolves.toBe(false);
+    expect(fake.tree.has(`${ZIP}.partial`)).toBe(true);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('/');
+
+    fake.undeletable.clear();
+    await expect(discardLiveSupportData()).resolves.toBe(true);
+    expect(fake.tree.has(SUPPORT)).toBe(false);
+  });
+
+  // Every file of the app is deleted then, and the entry stays for good: no reason to warn (#767).
+  it('says that the file is gone if only an entry the app never wrote is left', async () => {
+    await writeLiveSupportData('snapshot-damaged');
+    fake.tree.set(`${SUPPORT}/unexpected`, 'directory');
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(discardLiveSupportData()).resolves.toBe(true);
+
+    expect([...fake.tree.keys()].filter((key) => key.startsWith(SUPPORT))).toEqual([
+      SUPPORT,
+      `${SUPPORT}/unexpected`,
+    ]);
+    expect(log).toHaveBeenCalledWith('Support data could not be deleted', {
+      name: 'SupportFolderUnexpectedError',
+    });
   });
 
   it('never rejects, and logs only the error name', async () => {

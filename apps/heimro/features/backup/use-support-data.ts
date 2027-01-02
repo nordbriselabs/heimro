@@ -4,7 +4,8 @@
  * copy, so it is deleted as soon as the user leaves the screen, also for another tab or a screen on
  * top. A write still running then is not interrupted, but its file is deleted right after it and
  * never shared. If sharing fails, it is deleted right away, unless it was shared before (#748).
- * The screen names a file until it is known to be gone.
+ * The screen names a file until it is known to be gone. After a failed write it also deletes what may be left,
+ * and names that if the delete fails, even if it named no file before (#767).
  *
  * The section of the copies from before a restore shares them the same way (#736, ADR-0061 §3). There is one
  * file at a time for both, since writing one deletes the previous one.
@@ -32,7 +33,8 @@ export interface SupportDataService {
    * Writes the support data for `state` and resolves with its ZIP and what that lacks.
    * The previous one is deleted first.
    *
-   * @throws {SupportDataError} if it could not be written; nothing of it stays then.
+   * @throws {SupportDataError} if it could not be written. A part of it, or the previous one, can still be there
+   *   if deleting failed too; only `discardSupportData` tells.
    * @throws {CheckStuckError} if a backup or restore hangs, also while the write waits for it.
    */
   writeSupportData(state: SupportDataState): Promise<WrittenSupportData>;
@@ -56,9 +58,12 @@ export type SupportDataProgress =
   | { readonly kind: 'not-written'; readonly failure: SupportDataFailure }
   | { readonly kind: 'not-shared' };
 
-/** A finished support data file in the cache, until the user leaves the screen or it is known to be gone. */
+/**
+ * A support data file in the cache, until the user leaves the screen or it is known to be gone. It is finished,
+ * but with `not-deleted` it can also be a part of one.
+ */
 export interface SupportDataOnDevice {
-  /** What it was written for. */
+  /** What it was written for. After a failed write, `copies-before-restore` if it may hold those copies. */
   readonly state: SupportDataState;
   /**
    * `shared`: a share dialog opened and closed for it, so an app may still be reading it.
@@ -97,6 +102,8 @@ interface Visit {
   file: VisitFile | null;
   /** The file the screen names. */
   onDevice: SupportDataOnDevice | null;
+  /** What the screen names if the delete now running or waiting fails, or null without one. */
+  deleting: SupportDataOnDevice | null;
 }
 
 interface VisitFile {
@@ -119,6 +126,31 @@ export function sharesBySection({ state, progress, file }: SupportDataSharing): 
     copies: { progress: isAboutCopies ? progress : NONE, file: holdsCopies ? file : null },
     data: { progress: isAboutCopies ? NONE : progress, file: holdsCopies ? null : file },
   };
+}
+
+const NOTHING_KNOWN_MISSING: MissingSupportData = Object.freeze({
+  databaseFiles: 0,
+  walFiles: 0,
+  storedFiles: 0,
+  folders: 0,
+});
+
+/**
+ * What may be left after the write for `state` failed: a part of its file, or `previous`. The error does not
+ * tell which, so if one of them holds the copies from before a restore, it counts as theirs: the result of
+ * their delete must name it.
+ */
+function leftAfterFailedWrite(
+  state: SupportDataState,
+  previous: SupportDataOnDevice | null,
+): SupportDataOnDevice {
+  if (
+    previous === null ||
+    (state === 'copies-before-restore' && previous.state !== 'copies-before-restore')
+  ) {
+    return { state, status: 'not-deleted', missing: NOTHING_KNOWN_MISSING };
+  }
+  return { ...previous, status: 'not-deleted' };
 }
 
 /** How an error that is no `SupportDataError` is shown: only a bug in the wiring throws one. */
@@ -166,7 +198,13 @@ export function useSupportData(
 
   useFocusEffect(
     useCallback(() => {
-      const visit: Visit = { aborted: false, running: false, file: null, onDevice: null };
+      const visit: Visit = {
+        aborted: false,
+        running: false,
+        file: null,
+        onDevice: null,
+        deleting: null,
+      };
       current.current = visit;
       return () => {
         visit.aborted = true;
@@ -193,14 +231,19 @@ export function useSupportData(
         setFile(next);
       };
 
-      /** Deletes the file the screen names. Nothing waits for it: a new write queues behind it. */
-      const discardShown = async (): Promise<void> => {
-        const shown = visit.onDevice;
+      /**
+       * Deletes what is on the device, and names `left` if that fails. Nothing waits for it: a new write queues
+       * behind it.
+       */
+      const discard = async (left: SupportDataOnDevice): Promise<void> => {
         // Leaving has deleted it already. One more delete could hit the file of the next visit.
-        if (shown === null || visit.aborted) return;
+        if (visit.aborted) return;
+        visit.deleting = left;
         const isGone = await service.discardSupportData();
-        // By now the next try may have written a newer file.
-        if (visit.onDevice === shown) showFile(isGone ? null : { ...shown, status: 'not-deleted' });
+        // By now the next try may have written a newer file, or started a delete of its own.
+        if (visit.deleting !== left) return;
+        visit.deleting = null;
+        showFile(isGone ? null : left);
       };
 
       const writtenFile = async (): Promise<VisitFile | null> => {
@@ -219,6 +262,7 @@ export function useSupportData(
             onDevice: { state, status: 'written', missing },
           };
           visit.file = written;
+          visit.deleting = null;
           // Only now is the previous file known to be gone: writing deletes it first.
           showFile(written.onDevice);
           return written;
@@ -227,16 +271,14 @@ export function useSupportData(
           if (error instanceof CheckStuckError) {
             show(NONE);
             // Nothing was deleted, and a delete still waiting for the data lock never runs.
-            if (visit.onDevice?.status === 'written') {
-              showFile({ ...visit.onDevice, status: 'not-deleted' });
-            }
+            if (visit.deleting !== null) showFile(visit.deleting);
             if (!visit.aborted) onStuck();
             return null;
           }
           const failure = error instanceof SupportDataError ? error.detail : UNEXPECTED_FAILURE;
           show({ kind: 'not-written', failure });
-          // The error does not tell whether the previous file is gone.
-          void discardShown();
+          // The error does not tell whether the previous file and every part of this one are gone.
+          void discard(leftAfterFailedWrite(state, visit.deleting ?? visit.onDevice));
           return null;
         }
       };
@@ -266,7 +308,9 @@ export function useSupportData(
           visit.file = null;
           show({ kind: 'not-shared' });
           // Once shared, the target may still be reading it, and the screen says that it is there.
-          if (written.onDevice.status === 'written') void discardShown();
+          if (written.onDevice.status === 'written') {
+            void discard({ ...written.onDevice, status: 'not-deleted' });
+          }
         }
       };
 
