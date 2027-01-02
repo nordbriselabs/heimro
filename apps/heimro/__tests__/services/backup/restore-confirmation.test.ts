@@ -107,7 +107,9 @@ describe('the confirmation before a restore', () => {
     const text = textOf(shown[0]);
     expect(text).toContain('Das Backup ersetzt die Daten, die jetzt in Heimro sind');
     expect(text).toContain('Vorher legt Heimro ein Sicherheits-Backup der jetzigen Daten an');
-    expect(text).toContain('Nicht gespeicherte Eingaben auf anderen Seiten gehen dabei verloren');
+    expect(text).toContain(
+      'Nicht gespeicherte Eingaben auf anderen Seiten gehen beim Ersetzen verloren',
+    );
     expect(shown[0]?.dismissChoice).toBe('cancel');
     expect(buttonsOf(shown[0])?.slice(-2)).toEqual([
       ['Abbrechen', 'cancel'],
@@ -175,6 +177,26 @@ describe('the confirmation before a restore', () => {
     expect(text).toContain(MAY_HOLD_MISSING);
     expect(text).toContain(RESTART);
     expect(shown[0]?.buttons).toHaveLength(2);
+  });
+
+  // The question comes over a form in another tab, and here the user is asked to close the app (#766).
+  it.each([
+    ['cannot be shared', read(NOT_READABLE)],
+    ['cannot be known', { status: 'unreadable' } as const],
+  ])('warns of what closing the app loses before it asks for that: %s', async (_, list) => {
+    const { shown } = await run(list, ['cancel']);
+
+    const text = textOf(shown[0]);
+    const warning = text.indexOf(i18n.t('restoreStart.unsavedInput'));
+    expect(warning).toBeGreaterThan(-1);
+    expect(text.indexOf(RESTART)).toBeGreaterThan(warning);
+  });
+
+  it.each([read(), read(ENTRY)])('says nothing of closing the app otherwise', async (list) => {
+    const { shown } = await run(list, ['cancel']);
+
+    expect(textOf(shown[0])).not.toContain('beim Schließen von Heimro');
+    expect(textOf(shown[0])).not.toContain(RESTART);
   });
 
   it.each([

@@ -500,7 +500,7 @@ describe('CreateRoomScreen', () => {
     expect(announce.mock.calls).toEqual([
       ['Der Name fehlt. Einen Namen eingeben, zum Beispiel „Küche“.'],
       [
-        'Nicht gespeichert. Beim Speichern hat das Gerät einen Fehler gemeldet. Es wurde nichts geändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+        'Nicht gespeichert. Beim Speichern hat das Gerät einen Fehler gemeldet. Es wurde nichts geändert. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
       ],
     ]);
   });

@@ -92,7 +92,8 @@ const KEEP_HEIMRO = 'Heimro selbst und die Daten von Heimro dabei nicht löschen
 const UNENCRYPTED = /nicht verschlüsselt und enthält alles/;
 const NOT_SYNCED =
   /^Heimro konnte nicht sicherstellen, dass .* dauerhaft auf diesem Gerät gespeichert sind[.] Das neue Backup enthält sie[.] .* kein früheres ersetzt, und auch spätere Backups ersetzen es nicht[.] Es belegt deshalb weiter Speicher[.] Liegen auf diesem Gerät frühere Backups, belegen auch sie weiter Speicher[.]$/;
-const NEXT_ALL = /^Heimro ganz schließen: .* höchstens ein weiteres Backup .* Support/;
+const NEXT_ALL =
+  /^Nicht gespeicherte Eingaben gehen .*Dann Heimro ganz schließen: .* höchstens ein weiteres Backup .* Support/;
 
 const DAMAGED_TITLE = 'Neues Backup vielleicht beschädigt';
 const DAMAGED_END =
@@ -928,9 +929,7 @@ describe('a previous backup that could not be protected', () => {
 
     expect(screen.getByText(/^Heimro konnte nicht prüfen, welche früheren/)).toBeOnTheScreen();
     // Each backup would add a full copy, so it asks for one more at most, after a restart.
-    expect(
-      screen.getByText(/^Heimro ganz schließen: .* höchstens ein weiteres Backup .* Support/),
-    ).toBeOnTheScreen();
+    expect(screen.getByText(NEXT_ALL)).toBeOnTheScreen();
     expect(screen.queryByText(NEXT)).toBeNull();
     expect(screen.queryByRole('button', { name: /^Backup vom .* teilen/ })).toBeNull();
     expect(button(SUPPORT)).toBeOnTheScreen();
