@@ -81,3 +81,4 @@ All architecture decisions of Nordbrise Labs live here – for all products and 
 | 0060 | [Take in, open and share documents as a photo or a PDF](0060-documents-as-photo-or-pdf.md)                                      | heimro    | Proposed   |
 | 0061 | [Recognise, share and delete the copies from before a restore](0061-copies-from-before-a-restore.md)                            | heimro    | Proposed   |
 | 0062 | [Storage of label photos and new material categories](0062-label-photos-and-material-categories.md)                             | home-core | Proposed   |
+| 0063 | [Search without a stored index](0063-search-without-a-stored-index.md)                                                          | home-core | Proposed   |

@@ -222,7 +222,9 @@ Rules:
   never parses `setting.key`: the spec's rule that no key names an entity (#112) is what keeps
   personal data from surviving in a key; the Setting repository enforces it with its key list.
   Any later table or index that copies entity data (the FTS5 `search_index`, M5) removes the
-  purged rows' entries in the same transaction.
+  purged rows' entries in the same transaction. There is no `search_index`:
+  [ADR-0063](0063-search-without-a-stored-index.md) searches the entries themselves. The rule stays
+  for any other copy.
 - **What errors and logs carry:** `purge-blocked`, `restore-blocked` and every purge or cleanup
   log line or support data entry carry only table names, column names, UUIDs and counts – never a
   field value, vendor text, file path or file content.

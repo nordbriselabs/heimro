@@ -209,7 +209,9 @@ through the support data.
   `search_index` carries an acceptance criterion with synthetic data: a purged row's indexed value
   is found neither in `home.db` nor in `-wal` after the purge and the checkpoint. It weighs FTS5's
   own `secure-delete` option (`INSERT INTO <table>(<table>, rank) VALUES('secure-delete', 1)`)
-  [sqlite-fts5], and checks that the SQLite the app ships supports it.
+  [sqlite-fts5], and checks that the SQLite the app ships supports it. Since
+  [ADR-0063](0063-search-without-a-stored-index.md) the search stores no index, so no FTS5 table is
+  planned and this check, like every other mention of FTS5 (M5) here, applies only if one is added.
 
 ## Alternatives
 
