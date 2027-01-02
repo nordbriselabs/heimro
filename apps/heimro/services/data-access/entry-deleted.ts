@@ -20,6 +20,23 @@ export class EntryDeletedError extends Error {
   }
 }
 
+/** What a new entry belongs to. */
+export type ParentEntity = 'property' | 'floor' | 'room';
+
+/**
+ * What the new entry of a form belongs to is deleted, and the entry is not there (#760): it was
+ * never stored, or it landed and went to the trash with its parent. Handed over by the recheck of a
+ * form like `EntryDeletedError`, so the form keeps the input.
+ */
+export class ParentDeletedError extends Error {
+  override readonly name = 'ParentDeletedError';
+  readonly code = 'parentDeleted';
+
+  constructor(readonly parent: ParentEntity) {
+    super('what the new entry of this form belongs to is deleted');
+  }
+}
+
 /**
  * Whether `id`, which `findById` does not find, is in the trash; false if it was never stored or is
  * deleted for good. `findById` cannot tell them apart, the preview of a delete can. Throws what a

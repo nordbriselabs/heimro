@@ -6,11 +6,22 @@
  * rule, in the repository, before anything is written. Floors share the form of Rooms
  * (`../rooms/room-name-form.tsx`), so a save answers with its outcome types.
  */
-import type { EntityId, ValidationError, ValidationIssue } from '@nordbrise/home-core';
+import {
+  checkFloorPatch,
+  type EntityId,
+  type ValidationError,
+  type ValidationIssue,
+} from '@nordbrise/home-core';
 
-import { EntryDeletedError } from '../../services/data-access/entry-deleted';
+import { EntryDeletedError, ParentDeletedError } from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
-import type { RoomRecheck, RoomSaveOutcome } from '../rooms/save-room';
+import {
+  compareCreated,
+  holdsName,
+  readSafely,
+  type RoomRecheck,
+  type RoomSaveOutcome,
+} from '../rooms/save-room';
 
 /**
  * `home-core` refused a field of the Floor that the user did not type (the Property's ID). A
@@ -82,44 +93,40 @@ export function renameFloor(
 }
 
 /**
- * After an uncertain or refused create: leaves if the Floor was stored after all, or if its
- * Property is gone (saving again could not help); stays otherwise, so the same ID is saved again.
+ * After an uncertain or refused create: if the Floor is stored, `compareCreated` says whether under
+ * the typed name; `failed` with `ParentDeletedError` if it is not and its Property is gone, as
+ * saving again could not help; stays otherwise, so the same ID is saved again.
  */
 export function recheckCreatedFloor(
   repositories: Pick<Repositories, 'floor' | 'property'>,
-  request: Pick<NewFloorRequest, 'floorId' | 'propertyId'>,
+  request: NewFloorRequest,
 ): RoomRecheck {
-  return recheck(() => {
-    if (repositories.floor.findById(request.floorId) !== null) return { kind: 'leave' };
+  return readSafely(() => {
+    const stored = repositories.floor.findById(request.floorId);
+    if (stored !== null) return compareCreated(stored, checkFloorPatch({ name: request.name }));
     return repositories.property.findById(request.propertyId) === null
-      ? { kind: 'leave' }
+      ? { kind: 'failed', error: new ParentDeletedError('property') }
       : { kind: 'stay' };
   });
 }
 
 /**
  * After an uncertain or refused rename: `failed` with `EntryDeletedError` if the Floor is gone, so
- * the form says so and keeps the input (#756); stays otherwise, as saving the name again is safe
- * whether or not the first try landed.
+ * the form says so and keeps the input (#756); `saved` if it already holds the typed name, cleaned
+ * as it is stored, so the earlier try landed (#760); `not-saved` otherwise, and saving the name
+ * again is safe.
  */
 export function recheckRenamedFloor(
   repositories: Pick<Repositories, 'floor'>,
-  floorId: EntityId,
+  request: RenameFloorRequest,
 ): RoomRecheck {
-  return recheck(() =>
-    repositories.floor.findById(floorId) === null
-      ? { kind: 'failed', error: new EntryDeletedError() }
-      : { kind: 'stay' },
-  );
-}
-
-/** Runs the reads of a recheck; a thrown error comes back as `failed`. */
-function recheck(read: () => RoomRecheck): RoomRecheck {
-  try {
-    return read();
-  } catch (error: unknown) {
-    return { kind: 'failed', error };
-  }
+  return readSafely(() => {
+    const stored = repositories.floor.findById(request.floorId);
+    if (stored === null) return { kind: 'failed', error: new EntryDeletedError() };
+    return holdsName(stored, checkFloorPatch({ name: request.name }))
+      ? { kind: 'saved' }
+      : { kind: 'not-saved' };
+  });
 }
 
 /** Only the name is typed by the user; any other refused field is a programming error. */

@@ -8,7 +8,7 @@
 import { DatabaseError, type DatabaseErrorDetail } from '@nordbrise/home-core';
 import type { ParseKeys } from 'i18next';
 
-import { EntryDeletedError } from './entry-deleted';
+import { EntryDeletedError, ParentDeletedError, type ParentEntity } from './entry-deleted';
 import {
   DataReplacedError,
   RestartRequiredError,
@@ -100,12 +100,24 @@ const ENTRY_DELETED = keys(
   'reload',
 );
 
+/** "Neu laden" of a form found what its new entry belongs to deleted (#760). */
+const PARENT_DELETED: Readonly<Record<ParentEntity, RepositoryErrorKeys>> = Object.freeze({
+  property: keys(
+    'dataAccess.error.propertyDeletedTitle',
+    'dataAccess.error.propertyDeleted',
+    'reload',
+  ),
+  floor: keys('dataAccess.error.floorDeletedTitle', 'dataAccess.error.floorDeleted', 'reload'),
+  room: keys('dataAccess.error.roomDeletedTitle', 'dataAccess.error.roomDeleted', 'reload'),
+});
+
 /**
  * Maps an error thrown by a call of `Repositories` (`guarded-repositories.ts`), or the
- * `EntryDeletedError` of a form's recheck, to its keys.
+ * `EntryDeletedError` or `ParentDeletedError` of a form's recheck, to its keys.
  */
 export function repositoryErrorKeys(error: unknown): RepositoryErrorKeys {
   if (error instanceof EntryDeletedError) return ENTRY_DELETED;
+  if (error instanceof ParentDeletedError) return PARENT_DELETED[error.parent];
   if (error instanceof WritesBlockedError) {
     return keys('dataAccess.error.notSavedTitle', 'dataAccess.error.writesBlocked', 'retry');
   }

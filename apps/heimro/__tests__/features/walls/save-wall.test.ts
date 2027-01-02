@@ -4,6 +4,7 @@ import { DatabaseError } from '@nordbrise/home-core';
 import {
   createWallInRoom,
   recheckCreatedWall,
+  renameWall,
   WallInputRejectedError,
 } from '../../../features/walls/save-wall';
 import { syntheticRoom, syntheticWall } from '../../../test-support/fake-read-access';
@@ -126,21 +127,68 @@ describe('createWallInRoom', () => {
   });
 });
 
-describe('recheckCreatedWall', () => {
-  const target = { wallId: NEW_WALL_ID, roomId: KITCHEN_ID };
-
-  it('leaves when the wall was stored after all', () => {
+describe('renameWall', () => {
+  it('stores the cleaned new name and nothing else', () => {
     const walls = store();
-    createWallInRoom(walls.access.repositories, { ...target, name: 'Ostwand' });
 
-    expect(recheckCreatedWall(walls.access.repositories, target)).toEqual({ kind: 'leave' });
+    const outcome = renameWall(walls.access.repositories, {
+      wallId: NORTH_WALL_ID,
+      name: ' Ostwand ',
+    });
+
+    expect(outcome).toEqual({ kind: 'saved' });
+    expect(walls.updateCalls).toEqual([{ id: NORTH_WALL_ID, patch: { name: ' Ostwand ' } }]);
+    expect(names(walls)).toEqual(['Ostwand']);
   });
 
-  it('leaves when the room is gone, as saving again could not help', () => {
+  it("reports the name's issue and keeps the stored name", () => {
+    const walls = store();
+
+    expect(renameWall(walls.access.repositories, { wallId: NORTH_WALL_ID, name: '  ' })).toEqual({
+      kind: 'invalid-name',
+      issue: { field: 'name', code: 'required' },
+    });
+    expect(names(walls)).toEqual(['Nordwand']);
+  });
+
+  it('returns a thrown error as failed instead of throwing', () => {
+    const walls = store();
+    walls.queueFailure({ kind: 'throw', error: writeFailed });
+
+    expect(
+      renameWall(walls.access.repositories, { wallId: NORTH_WALL_ID, name: 'Ostwand' }),
+    ).toEqual({ kind: 'failed', error: writeFailed });
+  });
+});
+
+describe('recheckCreatedWall', () => {
+  const target = { wallId: NEW_WALL_ID, roomId: KITCHEN_ID, name: ' Ostwand ' };
+
+  it('finds the wall saved when it was stored after all, under the cleaned name', () => {
+    const walls = store();
+    createWallInRoom(walls.access.repositories, target);
+
+    expect(recheckCreatedWall(walls.access.repositories, target)).toEqual({ kind: 'saved' });
+  });
+
+  it('names what is stored when it landed under another name than typed now (#760)', () => {
+    const walls = store();
+    createWallInRoom(walls.access.repositories, { ...target, name: 'Ostwnad' });
+
+    expect(recheckCreatedWall(walls.access.repositories, target)).toEqual({
+      kind: 'not-saved',
+      createdAs: 'Ostwnad',
+    });
+  });
+
+  it('says that the room is deleted, not that it can be left (#760)', () => {
     const walls = store();
     walls.removeRoom(KITCHEN_ID);
 
-    expect(recheckCreatedWall(walls.access.repositories, target)).toEqual({ kind: 'leave' });
+    expect(recheckCreatedWall(walls.access.repositories, target)).toMatchObject({
+      kind: 'failed',
+      error: { code: 'parentDeleted', parent: 'room' },
+    });
   });
 
   it('stays when neither the wall is stored nor the room gone, so the same ID saves again', () => {

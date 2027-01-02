@@ -40,8 +40,8 @@ export interface NotSaved {
  * What "Neu laden" found after an uncertain or refused save: leave the screen because the entity
  * it belongs to is gone (`leave`) or because the save landed after all (`saved`), say that what is
  * stored differs from the input (`not-saved`, see `NotSaved`), stay with the input without a notice
- * where the stored state cannot tell (`stay`), or show a failed read or that the entry itself is
- * deleted (`EntryDeletedError`).
+ * where the stored state cannot tell (`stay`), or show a failed read or that the entry itself or what
+ * it belongs to is deleted (`EntryDeletedError`, `ParentDeletedError`).
  */
 export type SaveRecheck =
   | { readonly kind: 'leave' }

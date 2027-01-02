@@ -58,7 +58,7 @@ function RenameFloorForm({
       suggestions={null}
       nameIssueText={(issue) => floorNameIssueText(issue, { t, formatNumber: format.number })}
       save={(name) => renameFloor(access.repositories, { floorId: floor.id, name })}
-      recheck={() => recheckRenamedFloor(access.repositories, floor.id)}
+      recheck={(name) => recheckRenamedFloor(access.repositories, { floorId: floor.id, name })}
       readStored={() => readStoredName(() => access.repositories.floor.findById(floor.id), null)}
       leave={() => router.back()}
     />

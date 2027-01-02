@@ -201,7 +201,7 @@ describe('CreateWallScreen', () => {
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
-  it('after an uncertain commit saves nothing until "Neu laden" finds the wall, then goes back', async () => {
+  it('after an uncertain commit saves nothing until "Neu laden" finds the wall, then renames it', async () => {
     const walls = store();
     walls.queueFailure({ kind: 'landThenFail', error: commitFailure() });
     await renderScreen(walls);
@@ -218,7 +218,13 @@ describe('CreateWallScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
-    expect(names(walls)).toEqual(['Nordwand', 'Ostwnad']);
+    // It landed under the old name: the form says so, and the button renames it (#760).
+    expect(screen.getByText(/angelegt ist „Ostwnad“/)).toBeOnTheScreen();
+    expect(router.back).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Umbenennen' }));
+
+    expect(names(walls)).toEqual(['Nordwand', 'Ostwand']);
+    expect(walls.createCalls).toHaveLength(1);
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
@@ -267,7 +273,7 @@ describe('CreateWallScreen', () => {
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
-  it('goes back on "Neu laden" when the room is gone meanwhile', async () => {
+  it('says on "Neu laden" that the room is deleted, and keeps the name (#760)', async () => {
     const walls = store();
     await renderScreen(walls);
     walls.removeRoom(KITCHEN_ID);
@@ -276,7 +282,9 @@ describe('CreateWallScreen', () => {
     await save();
     await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
 
-    expect(router.back).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('header', { name: 'Raum gelöscht' })).toBeOnTheScreen();
+    expect(screen.getByLabelText('Name').props.value).toBe('Ostwand');
+    expect(router.back).not.toHaveBeenCalled();
   });
 
   it('after a failed rollback offers no way to save again: no button, suggestion or keyboard', async () => {

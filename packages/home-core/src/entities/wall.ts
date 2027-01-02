@@ -83,7 +83,8 @@ export interface WallPatch {
 
 /**
  * Checks the given fields of `patch` with the rules of `createWall` and returns them cleaned, the
- * left-out ones as `undefined`. On failure it reports every invalid field.
+ * left-out ones as `undefined`. On failure it reports every invalid field. Public, so the app can
+ * tell whether a stored Wall already holds an input, by the rules it was stored with.
  */
 export function checkWallPatch(
   patch: WallPatch,

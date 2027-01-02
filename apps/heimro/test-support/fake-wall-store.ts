@@ -1,11 +1,12 @@
 /**
- * A `ready` data access for Jest that can create Walls: `wall.create` stores into memory what the
- * reads of the room detail and of "Wand anlegen" (`room.findById`, `wall.findById`,
- * `wall.listByRoom`) then return, and `photo.listWallSummariesByRoom` summarizes the Photos it was
- * given, as home-core does. Names are checked with `home-core`'s own rule (`createWall`), so
- * a test sees the same issues the app does; like the repository, it allows two Walls of a Room
- * with the same name. A queued failure is thrown before anything is stored, as a failed write
- * transaction leaves nothing behind; `landThenFail` stores first and then throws, like a `COMMIT`
+ * A `ready` data access for Jest that can create and rename Walls: `wall.create` and
+ * `wall.update` store into memory what the reads of the room detail and of "Wand anlegen"
+ * (`room.findById`, `wall.findById`, `wall.listByRoom`) then return, and
+ * `photo.listWallSummariesByRoom` summarizes the Photos it was given, as home-core does.
+ * Names are checked with `home-core`'s own rules (`createWall`, `checkWallPatch`), so a test sees
+ * the same issues the app does; like the repository, it allows two Walls of a Room with the same
+ * name. A queued failure is thrown before anything is stored, as a failed write transaction leaves
+ * nothing behind; `landThenFail` stores first and then throws, like a `COMMIT`
  * that reported an error but landed. A queued read failure makes the next Wall read
  * (`wall.findById` or `wall.listByRoom`) throw. For the room detail, every Floor is there and no Room
  * has documents or devices. Every other method is missing, so a test that needs more fails loudly.
@@ -13,6 +14,7 @@
  * Synthetic data only.
  */
 import {
+  checkWallPatch,
   createWall,
   DatabaseError,
   type EntityId,
@@ -20,6 +22,7 @@ import {
   type Room,
   type Wall,
   type WallInput,
+  type WallPatch,
   type WallPhotoSummary,
 } from '@nordbrise/home-core';
 
@@ -32,6 +35,12 @@ import { syntheticFloor, syntheticWall } from './fake-read-access';
 export interface WallCreateCall {
   readonly id: EntityId;
   readonly input: WallInput;
+}
+
+/** One call of `wall.update`, as the fake received it; the fake changes the name only. */
+export interface WallUpdateCall {
+  readonly id: EntityId;
+  readonly patch: WallPatch;
 }
 
 /** The fixed clock of the synthetic rows. */
@@ -103,7 +112,8 @@ export interface FakeWallStore {
   /** The stored Walls, in the order they were stored. */
   readonly walls: readonly Wall[];
   readonly createCalls: readonly WallCreateCall[];
-  /** Makes the next calls of `wall.create` fail, one entry per call. */
+  readonly updateCalls: readonly WallUpdateCall[];
+  /** Makes the next calls of `wall.create` or `wall.update` fail, one entry per call. */
   queueFailure(failure: QueuedFailure): void;
   /** Makes the next Wall reads throw `error`, one entry per read. */
   queueReadFailure(error: unknown): void;
@@ -121,6 +131,7 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
   const walls = [...(data.walls ?? [])];
   const photos = [...(data.photos ?? [])];
   const createCalls: WallCreateCall[] = [];
+  const updateCalls: WallUpdateCall[] = [];
   const failures: QueuedFailure[] = [];
   const readFailures: unknown[] = [];
   const photoReadFailures: unknown[] = [];
@@ -152,10 +163,28 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
     return { ok: true, value: wall };
   };
 
+  const update: Repositories['wall']['update'] = (id, patch) => {
+    updateCalls.push({ id, patch });
+    const index = walls.findIndex((wall) => wall.id === id);
+    const stored = walls[index];
+    if (stored === undefined) {
+      throw new DatabaseError({ code: 'entity-not-found', entity: 'wall', id });
+    }
+    const checked = checkWallPatch(patch);
+    if (!checked.ok) return checked;
+    const failure = failures.shift();
+    if (failure?.kind === 'throw') throw failure.error;
+    const changed = { ...stored, name: checked.value.name ?? stored.name };
+    walls[index] = changed;
+    if (failure?.kind === 'landThenFail') throw failure.error;
+    return { ok: true, value: changed };
+  };
+
   const repositories = {
     room: { findById: (id: EntityId) => rooms.find((room) => room.id === id) ?? null },
     wall: {
       create,
+      update,
       findById: (id: EntityId) => {
         throwQueuedRead();
         return walls.find((wall) => wall.id === id) ?? null;
@@ -183,6 +212,7 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
     access: { kind: 'ready', repositories: repositories as unknown as Repositories, newId },
     walls,
     createCalls,
+    updateCalls,
     queueFailure: (failure) => failures.push(failure),
     queueReadFailure: (error) => readFailures.push(error),
     queuePhotoReadFailure: (error) => photoReadFailures.push(error),

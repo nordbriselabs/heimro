@@ -47,8 +47,8 @@ export interface ContactFormProps {
   readonly readStored: () => ContactFormInput | null;
   /** Gets the stored contact, once; the caller leaves the form. */
   readonly onSaved: (contact: Contact) => void;
-  /** Called once if "Neu laden" finds the contact, or the home of a new one, gone. */
-  readonly onGone: () => void;
+  /** Called once if "Neu laden" finds a stored contact gone for good; a new one cannot be. */
+  readonly onGone?: () => void;
 }
 
 /** The form; it keeps the input across tries, so a retry never loses any. */
@@ -71,7 +71,7 @@ export function ContactForm({
   const lock = useSaveLock<ContactSaveOutcome>({
     leave: () => {
       allowLeaving();
-      if (savedContact.current === null) onGone();
+      if (savedContact.current === null) onGone?.();
       else onSaved(savedContact.current);
     },
   });

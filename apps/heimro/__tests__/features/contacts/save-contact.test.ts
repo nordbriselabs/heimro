@@ -108,17 +108,14 @@ describe('readStoredInput', () => {
 });
 
 describe('recheckContact', () => {
-  const recheck = (
-    target: ContactTarget,
-    { stored = true, home = true, input = INPUT } = {},
-  ): string => {
+  const recheck = (target: ContactTarget, { stored = true, input = INPUT } = {}): string => {
     const contact = syntheticContact(CONTACT_ID, 'Muster GmbH', {
       propertyId: HOUSE_ID,
       trade: 'heating',
       phone: '030 23125000',
     });
     const store = fakeContactStore({
-      properties: home ? [syntheticProperty(HOUSE_ID, 'Haus')] : [],
+      properties: [syntheticProperty(HOUSE_ID, 'Haus')],
       contacts: stored ? [contact] : [],
     });
     return recheckContact(store.access.repositories, target, input).kind;
@@ -135,8 +132,17 @@ describe('recheckContact', () => {
 
   it('leaves only where saving again cannot help', () => {
     expect(recheck(NEW, { stored: false })).toBe('not-saved');
-    expect(recheck(NEW, { stored: false, home: false })).toBe('leave');
     expect(recheck(STORED, { stored: false })).toBe('leave');
+  });
+
+  it('says that the home of a new contact is deleted, not that it can be left (#760)', () => {
+    const store = emptyStore();
+    store.removeProperty(HOUSE_ID);
+
+    expect(recheckContact(store.access.repositories, NEW, INPUT)).toMatchObject({
+      kind: 'failed',
+      error: { code: 'parentDeleted', parent: 'property' },
+    });
   });
 
   it('says that a new contact is in the trash, instead of offering a save that cannot work', () => {

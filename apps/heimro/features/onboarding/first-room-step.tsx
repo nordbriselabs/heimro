@@ -6,7 +6,7 @@
  */
 import type { EntityId, Floor, Property } from '@nordbrise/home-core';
 import { router } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -16,7 +16,7 @@ import { useOpenOnce } from '../navigation/use-open-once';
 import { RoomNameForm } from '../rooms/room-name-form';
 import { roomNameIssueText } from '../rooms/room-name-issue';
 import { ROOM_NAME_SUGGESTIONS } from '../rooms/room-name-suggestions';
-import { createRoomOnFloor, recheckCreatedRoom } from '../rooms/save-room';
+import { createRoomOnFloor, recheckCreatedRoom, renameRoom } from '../rooms/save-room';
 import { ActionButton } from '../ui/action-button';
 import { formStyles } from '../ui/form-text-field';
 import { OptionChoice } from '../ui/option-choice';
@@ -59,7 +59,6 @@ export function FirstRoomStep({ access, property, floors, onCreated, onSkip }: F
           floors={floors}
           startFloor={startFloor}
           onCreated={onCreated}
-          onGone={onSkip}
         />
       )}
     </View>
@@ -86,11 +85,9 @@ interface FirstRoomFormProps {
   /** The Floor that is chosen at first, and again when the chosen one is gone. */
   readonly startFloor: Floor;
   readonly onCreated: (roomId: EntityId) => void;
-  /** The chosen Floor is gone, and the Room is not stored. */
-  readonly onGone: () => void;
 }
 
-function FirstRoomForm({ access, floors, startFloor, onCreated, onGone }: FirstRoomFormProps) {
+function FirstRoomForm({ access, floors, startFloor, onCreated }: FirstRoomFormProps) {
   const { t } = useTranslation();
   // Created once and kept for every retry, so a try that landed although it reported an error
   // cannot create a second Room (`save-room.ts`).
@@ -98,7 +95,6 @@ function FirstRoomForm({ access, floors, startFloor, onCreated, onGone }: FirstR
   const [floorId, setFloorId] = useState(startFloor.id);
   // The overview reads the Floors again on return from another tab, so the chosen one can be gone.
   const floor = floors.find(({ id }) => id === floorId) ?? startFloor;
-  const isStored = useRef(false);
   const target = { roomId, floorId: floor.id };
   return (
     <RoomNameForm
@@ -126,18 +122,15 @@ function FirstRoomForm({ access, floors, startFloor, onCreated, onGone }: FirstR
         hint: t('roomCreate.suggestionHint'),
       }}
       nameIssueText={(issue) => roomNameIssueText(issue, { t, formatNumber: format.number })}
-      save={(name) => {
-        const outcome = createRoomOnFloor(access.repositories, { ...target, name });
-        isStored.current = outcome.kind === 'saved';
-        return outcome;
-      }}
-      recheck={() => {
-        const found = recheckCreatedRoom(access.repositories, target);
-        isStored.current = found.kind === 'saved';
-        return found;
-      }}
+      save={(name, isCreated) =>
+        isCreated
+          ? renameRoom(access.repositories, { roomId, name })
+          : createRoomOnFloor(access.repositories, { ...target, name })
+      }
+      recheck={(name) => recheckCreatedRoom(access.repositories, { ...target, name })}
       readStored="never-asks"
-      leave={() => (isStored.current ? onCreated(roomId) : onGone())}
+      // The form leaves only once the Room is stored under the typed name.
+      leave={() => onCreated(roomId)}
     />
   );
 }

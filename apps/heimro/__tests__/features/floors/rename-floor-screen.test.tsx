@@ -107,6 +107,27 @@ describe('RenameFloorScreen', () => {
     expect(router.back).toHaveBeenCalledTimes(1);
   });
 
+  it('goes back on "Neu laden" once the name landed, typed with a space at its end (#760)', async () => {
+    const floors = store();
+    floors.queueFailure({
+      kind: 'landThenFail',
+      error: new DatabaseError({
+        code: 'write-failed',
+        step: 'commit',
+        reason: 'error',
+        entity: 'floor',
+      }),
+    });
+    await renderScreen(floors);
+
+    await typeName('EG ');
+    await save();
+    await fireEvent.press(screen.getByRole('button', { name: 'Neu laden' }));
+
+    expect(floors.floors.map((floor) => floor.name)).toEqual(['EG']);
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
   it('says on "Neu laden" that the floor is deleted, and keeps the input (#756)', async () => {
     const floors = store();
     await renderScreen(floors);

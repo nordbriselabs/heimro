@@ -100,11 +100,13 @@ describe('public API (src/index.ts)', () => {
       'checkContactPatch',
       'checkDevicePatch',
       'checkDocumentPatch',
+      'checkFloorPatch',
       'checkPhotoPatch',
       'checkPropertyPatch',
       'checkRestoreHeader',
       'checkRoomPatch',
       'checkStagedBackup',
+      'checkWallPatch',
       'checkpointWal',
       'computeAlignmentTransform',
       'copyBackupEntries',
@@ -185,6 +187,20 @@ describe('public API (src/index.ts)', () => {
       value: { name: 'Bad', notes: undefined },
     });
     expect(publicApi.checkRoomPatch({ name: ' ' }).ok).toBe(false);
+  });
+
+  // The same for the name of a Floor and of a Wall just created (heimro, #760).
+  it('cleans a floor patch and a wall patch as the repositories store them', () => {
+    expect(publicApi.checkFloorPatch({ name: ' EG\n' })).toStrictEqual({
+      ok: true,
+      value: { name: 'EG' },
+    });
+    expect(publicApi.checkFloorPatch({ name: ' ' }).ok).toBe(false);
+    expect(publicApi.checkWallPatch({ name: ' Ostwand\n' })).toStrictEqual({
+      ok: true,
+      value: { name: 'Ostwand', widthCm: undefined, heightCm: undefined },
+    });
+    expect(publicApi.checkWallPatch({ name: ' ' }).ok).toBe(false);
   });
 
   // The same for a Photo's note and stage (heimro, "Foto bearbeiten" in the wall detail, #190): a

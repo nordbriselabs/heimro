@@ -142,30 +142,37 @@ describe('renameRoom', () => {
 });
 
 describe('recheckCreatedRoom', () => {
-  it('finds the room saved when it was stored after all', () => {
-    const rooms = store();
+  const stored = { roomId: KITCHEN_ID, floorId: GROUND_ID };
+  const target = { roomId: NEW_ROOM_ID, floorId: GROUND_ID, name: 'Bad' };
 
-    expect(
-      recheckCreatedRoom(rooms.access.repositories, { roomId: KITCHEN_ID, floorId: GROUND_ID }),
-    ).toEqual({ kind: 'saved' });
+  it('finds the room saved when it was stored after all, under the cleaned name', () => {
+    const request = { ...stored, name: ' Küche ' };
+
+    expect(recheckCreatedRoom(store().access.repositories, request)).toEqual({ kind: 'saved' });
   });
 
-  it('leaves when the floor is gone, as saving again could not help', () => {
+  it.each(['Bad', '  '])(
+    'names what is stored when it landed under another name than %j, typed now (#760)',
+    (name) => {
+      expect(recheckCreatedRoom(store().access.repositories, { ...stored, name })).toEqual({
+        kind: 'not-saved',
+        createdAs: 'Küche',
+      });
+    },
+  );
+
+  it('says that the floor is deleted, not that it can be left (#760)', () => {
     const rooms = store();
     rooms.removeFloor(GROUND_ID);
 
-    expect(
-      recheckCreatedRoom(rooms.access.repositories, { roomId: NEW_ROOM_ID, floorId: GROUND_ID }),
-    ).toEqual({ kind: 'leave' });
+    expect(recheckCreatedRoom(rooms.access.repositories, target)).toMatchObject({
+      kind: 'failed',
+      error: { code: 'parentDeleted', parent: 'floor' },
+    });
   });
 
   it('finds it not saved when the room is not stored and its floor is there', () => {
-    expect(
-      recheckCreatedRoom(store().access.repositories, {
-        roomId: NEW_ROOM_ID,
-        floorId: GROUND_ID,
-      }),
-    ).toEqual({ kind: 'not-saved' });
+    expect(recheckCreatedRoom(store().access.repositories, target)).toEqual({ kind: 'not-saved' });
   });
 
   it('returns a failed read as failed', () => {
@@ -173,9 +180,10 @@ describe('recheckCreatedRoom', () => {
     const readFailed = new DatabaseError({ code: 'read-failed', entity: 'room' });
     rooms.queueReadFailure(readFailed);
 
-    expect(
-      recheckCreatedRoom(rooms.access.repositories, { roomId: NEW_ROOM_ID, floorId: GROUND_ID }),
-    ).toEqual({ kind: 'failed', error: readFailed });
+    expect(recheckCreatedRoom(rooms.access.repositories, target)).toEqual({
+      kind: 'failed',
+      error: readFailed,
+    });
   });
 });
 
