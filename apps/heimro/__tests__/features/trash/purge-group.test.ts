@@ -341,7 +341,7 @@ describe('confirmAndPurge', () => {
     expect(shown[1]).toEqual({
       title: 'Nicht endgültig gelöscht',
       message:
-        'Beim endgültigen Löschen hat das Gerät einen Fehler gemeldet. Der Eintrag liegt unverändert im Papierkorb. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+        'Beim endgültigen Löschen hat das Gerät einen Fehler gemeldet. Der Eintrag liegt unverändert im Papierkorb. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
       buttons: [
         { choice: 'close', label: 'Schließen', style: 'cancel' },
         { choice: 'retry', label: 'Erneut versuchen', style: 'default' },
@@ -496,7 +496,7 @@ describe('confirmAndPurge', () => {
     expect(shown[1]).toEqual({
       title: 'Nicht endgültig gelöscht',
       message:
-        'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+        'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen, wieder öffnen und erneut versuchen.',
       buttons: [{ choice: 'close', label: 'Schließen', style: 'cancel' }],
       dismissChoice: 'close',
     });

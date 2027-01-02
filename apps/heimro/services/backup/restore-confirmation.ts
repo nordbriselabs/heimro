@@ -192,17 +192,17 @@ function replacedLines(
   texts: RestoreConfirmationTextDeps,
 ): readonly string[] {
   const { t } = texts;
-  const closeApp = t('restoreEnd.restart.closeApp');
+  const closeApp = [t('restoreStart.unsavedInput'), t('restoreEnd.restart.closeApp')];
   switch (previous.kind) {
     case 'none':
       return [];
     case 'unknown':
-      return [t('restoreConfirmation.previous.unknown'), closeApp];
+      return [t('restoreConfirmation.previous.unknown'), ...closeApp];
     case 'found': {
       const lines = [dateLine(previous.entry, texts), t('restoreConfirmation.previous.replaced')];
       return previous.entry.canShareAndRestore
         ? [...lines, t('restoreConfirmation.previous.shareFirst')]
-        : [...lines, t('restoreConfirmation.previous.notShareable'), closeApp];
+        : [...lines, t('restoreConfirmation.previous.notShareable'), ...closeApp];
     }
   }
 }

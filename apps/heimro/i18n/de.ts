@@ -658,7 +658,7 @@ export const de = {
     lowStorage:
       'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Foto verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     storageUnavailable:
-      'Heimro kann gerade nicht auf den Ordner für die Fotos zugreifen. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Das Foto dann erneut hinzufügen.',
+      'Heimro kann gerade nicht auf den Ordner für die Fotos zugreifen. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann abbrechen, Heimro ganz schließen und wieder öffnen. Das Foto dann erneut hinzufügen.',
     fileNotWritten:
       'Das Gerät konnte die Bilddatei nicht vollständig speichern. Erneut versuchen. Klappt es wieder nicht, prüfen, ob auf dem Gerät genug Speicher frei ist.',
     writesBlocked:
@@ -668,11 +668,11 @@ export const de = {
     storageFull:
       'Auf dem Gerät ist kein Speicher mehr frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Foto verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     rowNotCreated:
-      'Beim Speichern hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Das Foto dann erneut hinzufügen.',
+      'Beim Speichern hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann abbrechen, Heimro ganz schließen und wieder öffnen. Das Foto dann erneut hinzufügen.',
     maybeSaved:
       'Beim Abschließen des Speicherns hat das Gerät einen Fehler gemeldet. Das Foto ist vielleicht trotzdem gespeichert. Erneut versuchen: Heimro prüft dabei zuerst, ob das Foto schon gespeichert ist.',
     restartRequired:
-      'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten, dieses Foto geht beim Neustart verloren. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Foto erneut hinzufügen.',
+      'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten, dieses Foto geht beim Neustart verloren. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und das Foto erneut hinzufügen.',
     dataReplaced:
       'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Foto gehörte zum Stand davor und wurde nicht gespeichert. Es erneut hinzufügen.',
     unconfirmed: {
@@ -683,7 +683,7 @@ export const de = {
       lowStorage:
         'Das Foto ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Für einen neuen Versuch sind auf dem Gerät weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
       storageUnavailable:
-        'Das Foto ist vielleicht schon gespeichert. Heimro kann das gerade nicht prüfen, weil es nicht auf den Ordner für die Fotos zugreifen kann. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut hinzufügen.',
+        'Das Foto ist vielleicht schon gespeichert. Heimro kann das gerade nicht prüfen, weil es nicht auf den Ordner für die Fotos zugreifen kann. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut hinzufügen.',
       fileNotWritten:
         'Das Foto ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Beim neuen Versuch konnte das Gerät die Bilddatei nicht vollständig speichern. Erneut versuchen. Klappt es wieder nicht, abbrechen und zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut hinzufügen.',
       writesBlocked:
@@ -693,9 +693,9 @@ export const de = {
       storageFull:
         'Das Foto ist vielleicht schon gespeichert. Heimro konnte das nicht prüfen, weil auf dem Gerät kein Speicher mehr frei ist. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
       rowNotCreated:
-        'Das Foto ist vielleicht schon gespeichert. Beim neuen Versuch hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut hinzufügen.',
+        'Das Foto ist vielleicht schon gespeichert. Beim neuen Versuch hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut hinzufügen.',
       restartRequired:
-        'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Das Foto ist vielleicht trotzdem gespeichert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut hinzufügen.',
+        'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Das Foto ist vielleicht trotzdem gespeichert. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut hinzufügen.',
       dataReplaced:
         'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Foto ist vielleicht trotzdem gespeichert. Zuerst bei den Fotos der Wand nachsehen. Nur wenn das Foto dort fehlt, es erneut hinzufügen.',
     },
@@ -723,7 +723,7 @@ export const de = {
     lowStorage:
       'Auf dem Gerät sind weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Dokument verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     storageUnavailable:
-      'Heimro kann gerade nicht auf den Ordner für die Dokumente zugreifen. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Das Dokument dann erneut hinzufügen.',
+      'Heimro kann gerade nicht auf den Ordner für die Dokumente zugreifen. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann abbrechen, Heimro ganz schließen und wieder öffnen. Das Dokument dann erneut hinzufügen.',
     fileNotWritten:
       'Das Gerät konnte die Datei nicht vollständig speichern. Erneut versuchen. Klappt es wieder nicht, prüfen, ob auf dem Gerät genug Speicher frei ist.',
     writesBlocked:
@@ -733,11 +733,11 @@ export const de = {
     storageFull:
       'Auf dem Gerät ist kein Speicher mehr frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen, sonst geht dieses Dokument verloren. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     rowNotCreated:
-      'Beim Speichern hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Das Dokument dann erneut hinzufügen.',
+      'Beim Speichern hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann abbrechen, Heimro ganz schließen und wieder öffnen. Das Dokument dann erneut hinzufügen.',
     maybeSaved:
       'Beim Abschließen des Speicherns hat das Gerät einen Fehler gemeldet. Das Dokument ist vielleicht trotzdem gespeichert. Erneut versuchen: Heimro prüft dabei zuerst, ob das Dokument schon gespeichert ist.',
     restartRequired:
-      'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten, dieses Dokument geht beim Neustart verloren. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Dokument erneut hinzufügen.',
+      'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten, dieses Dokument geht beim Neustart verloren. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und das Dokument erneut hinzufügen.',
     dataReplaced:
       'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Dokument gehörte zum Stand davor und wurde nicht gespeichert. Es erneut hinzufügen.',
     unconfirmed: {
@@ -748,7 +748,7 @@ export const de = {
       lowStorage:
         'Das Dokument ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Für einen neuen Versuch sind auf dem Gerät weniger als {{megabytes}} MB frei. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
       storageUnavailable:
-        'Das Dokument ist vielleicht schon gespeichert. Heimro kann das gerade nicht prüfen, weil es nicht auf den Ordner für die Dokumente zugreifen kann. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
+        'Das Dokument ist vielleicht schon gespeichert. Heimro kann das gerade nicht prüfen, weil es nicht auf den Ordner für die Dokumente zugreifen kann. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
       fileNotWritten:
         'Das Dokument ist vielleicht schon gespeichert, Heimro konnte es aber nicht bestätigen. Beim neuen Versuch konnte das Gerät die Datei nicht vollständig speichern. Erneut versuchen. Klappt es wieder nicht, abbrechen und zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
       writesBlocked:
@@ -758,9 +758,9 @@ export const de = {
       storageFull:
         'Das Dokument ist vielleicht schon gespeichert. Heimro konnte das nicht prüfen, weil auf dem Gerät kein Speicher mehr frei ist. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen. Heimro dabei nicht schließen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
       rowNotCreated:
-        'Das Dokument ist vielleicht schon gespeichert. Beim neuen Versuch hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
+        'Das Dokument ist vielleicht schon gespeichert. Beim neuen Versuch hat das Gerät einen Fehler gemeldet. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann abbrechen, Heimro ganz schließen und wieder öffnen. Dann zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
       restartRequired:
-        'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Das Dokument ist vielleicht trotzdem gespeichert. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
+        'Ein Speichervorgang konnte nicht sauber abgebrochen werden. Das Dokument ist vielleicht trotzdem gespeichert. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
       dataReplaced:
         'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Das Dokument ist vielleicht trotzdem gespeichert. Zuerst unter „Dokumente“ nachsehen. Nur wenn das Dokument dort fehlt, es erneut hinzufügen.',
     },
@@ -783,7 +783,7 @@ export const de = {
     storageFull:
       'Auf dem Gerät ist zu wenig Speicher frei, um die gewählte Datei zu laden. Fotos in der Galerie oder nicht mehr benötigte Apps löschen, dann die Datei erneut wählen. Heimro selbst und die Daten von Heimro nicht löschen, sonst gehen alle Daten verloren.',
     failed:
-      'Beim Laden der Datei ist ein unerwarteter Fehler aufgetreten. Die Datei erneut wählen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      'Beim Laden der Datei ist ein unerwarteter Fehler aufgetreten. Die Datei erneut wählen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
     refusedTitle: 'Datei nicht übernommen',
     notAPdf:
       'Die gewählte Datei ist kein PDF, oder ihr Anfang ist beschädigt. Heimro nimmt PDF-Dateien bis {{megabytes}} MB und Fotos. Eine PDF-Datei wählen oder das Dokument fotografieren.',
@@ -863,9 +863,9 @@ export const de = {
     legendEntry_other: '{{utility}}: {{number}} Markierungen',
     // Markings whose stored points break their format (ADR-0041 §6): not drawn, nothing changed.
     invalid_one:
-      'Eine Markierung auf diesem Foto ist beschädigt und wird nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
+      'Eine Markierung auf diesem Foto ist beschädigt und wird nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Ein Neustart von Heimro kann helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen. Bleibt der Hinweis, den Support kontaktieren.',
     invalid_other:
-      '{{number}} Markierungen auf diesem Foto sind beschädigt und werden nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
+      '{{number}} Markierungen auf diesem Foto sind beschädigt und werden nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Ein Neustart von Heimro kann helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen. Bleibt der Hinweis, den Support kontaktieren.',
     // Shown instead of the drawing tools until confirmed, then never again on this device (#286).
     // It never says that a place is safe to drill (LEITLINIE.md).
     firstDrawing: {
@@ -1586,7 +1586,7 @@ export const de = {
       cannotPreview:
         'Das Gerät kann dieses PDF nicht anzeigen, vielleicht ist die Datei beschädigt. Das Dokument ist weiter gespeichert. Das Dokument teilen, um es in einer anderen App zu öffnen. Gibt es das PDF noch an einem anderen Ort, es dort öffnen oder als neues Dokument hinzufügen.',
       failed:
-        'Beim Öffnen ist ein unerwarteter Fehler aufgetreten. Heimro hat an dem Dokument nichts verändert. Ist noch ein PDF geöffnet, es zuerst schließen, dann das PDF erneut öffnen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+        'Beim Öffnen ist ein unerwarteter Fehler aufgetreten. Heimro hat an dem Dokument nichts verändert. Ist noch ein PDF geöffnet, es zuerst schließen, dann das PDF erneut öffnen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
     },
     manageStorage: 'Speicher verwalten',
     // Below `noViewer` and `cannotPreview`, next to "Teilen".
@@ -1622,7 +1622,7 @@ export const de = {
       storageFull:
         'Auf dem Gerät ist zu wenig Speicher frei. Zum Teilen müssen mindestens {{megabytes}} MB frei sein. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und das Dokument erneut teilen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
       failed:
-        'Heimro konnte das Teilen nicht öffnen oder die Datei nicht lesen. Heimro hat an dem Dokument nichts verändert. Das Dokument erneut teilen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+        'Heimro konnte das Teilen nicht öffnen oder die Datei nicht lesen. Heimro hat an dem Dokument nichts verändert. Das Dokument erneut teilen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
     },
   },
   // Changing the details of a document (F5, #475). A text that is too long or has control characters
@@ -1750,7 +1750,7 @@ export const de = {
       // The result of an earlier restore is not confirmed, the start repair runs, or an error came before
       // the start. Below `restoreStart.title`.
       notStarted:
-        'Vielleicht ist eine andere Wiederherstellung noch nicht abgeschlossen. Dieser Versuch hat an den Daten und an der gewählten Datei nichts geändert. Zeigt Heimro das Ergebnis einer Wiederherstellung an, es zuerst mit „Weiter“ bestätigen. Dann erneut versuchen, die Datei ist noch gewählt. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+        'Vielleicht ist eine andere Wiederherstellung noch nicht abgeschlossen. Dieser Versuch hat an den Daten und an der gewählten Datei nichts geändert. Zeigt Heimro das Ergebnis einer Wiederherstellung an, es zuerst mit „Weiter“ bestätigen. Dann erneut versuchen, die Datei ist noch gewählt. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
       retry: 'Erneut versuchen',
       // After a restore that failed for too little storage, above `offer` (#291). Below
       // `restoreEnd.notRestoredTitle`.
@@ -2119,7 +2119,7 @@ export const de = {
           'Dieses Sicherheits-Backup ist nicht vollständig gespeichert. Es lässt sich nicht mehr verwenden.',
         // Never "beschädigt": it can be a read error that passes.
         notReadable:
-          'Heimro kann dieses Sicherheits-Backup gerade nicht lesen. Es kann trotzdem vollständig sein. Vor dem Löschen erneut versuchen oder Heimro ganz schließen und wieder öffnen.',
+          'Heimro kann dieses Sicherheits-Backup gerade nicht lesen. Es kann trotzdem vollständig sein. Vor dem Löschen erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
         // Instead of the share buttons while an operation hangs (`backup.unavailable.checkStuck`).
         checkStuck:
           'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart kann Heimro deshalb kein Sicherheits-Backup teilen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und erneut teilen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
@@ -2137,7 +2137,7 @@ export const de = {
         content:
           'Achtung: Darin sind die Daten, die vor einer Wiederherstellung in Heimro waren. Vielleicht liegen sie sonst nirgends, und das ist die einzige Kopie.',
         notReadable:
-          'Heimro kann dieses Sicherheits-Backup gerade nicht lesen und weiß deshalb nicht sicher, welches es ist. Es kann trotzdem vollständig sein. Besser abbrechen und zuerst „Erneut versuchen“ antippen oder Heimro ganz schließen und wieder öffnen.',
+          'Heimro kann dieses Sicherheits-Backup gerade nicht lesen und weiß deshalb nicht sicher, welches es ist. Es kann trotzdem vollständig sein. Besser abbrechen und zuerst „Erneut versuchen“ antippen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
         leavesNoReadableBackup:
           'Achtung: Unter dem, was danach auf diesem Gerät bleibt, ist kein Backup, das Heimro gerade fehlerfrei lesen kann. Vielleicht lässt sich nichts davon wiederherstellen.',
         safetyStay_one: '{{count}} weiteres Sicherheits-Backup bleibt auf diesem Gerät.',
@@ -2156,7 +2156,7 @@ export const de = {
           unknown:
             'Achtung: Heimro kann diese Datei gerade nicht lesen und weiß deshalb nicht, welches Sicherheits-Backup es ist. Es kann trotzdem vollständig und die einzige Kopie der Daten sein.',
           readFirst:
-            'Vor dem Löschen abbrechen und „Erneut versuchen“ antippen. Hilft das nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und noch einmal nachsehen.',
+            'Vor dem Löschen abbrechen und „Erneut versuchen“ antippen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und noch einmal nachsehen.',
           action: 'Trotzdem löschen',
         },
         // Also if the app could not even look at it: never that a delete was tried.
@@ -2237,7 +2237,7 @@ export const de = {
         leavesEntries:
           'Heimro hat alles gelöscht, was es darin löschen kann: {{name}}. Übrig ist nur etwas, das nicht von Heimro stammt. Heimro lässt es dort liegen. Der Eintrag bleibt deshalb in der Liste, auch nach erneutem Löschen.',
         notRecognisable:
-          'Heimro konnte diese Daten nicht vollständig lesen und deshalb nicht sicher erkennen, ob es die ausgewählten sind. Erneutes Löschen hilft nur, wenn sie sich wieder lesen lassen. Dafür Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Bleibt es dabei, den Support kontaktieren.',
+          'Heimro konnte diese Daten nicht vollständig lesen und deshalb nicht sicher erkennen, ob es die ausgewählten sind. Erneutes Löschen hilft nur, wenn sie sich wieder lesen lassen. Dafür kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen. Bleibt es dabei, den Support kontaktieren.',
         // The document directory could not be listed, or the delete could not start.
         notChecked:
           'Heimro konnte vor dem Löschen nicht nachsehen, was auf diesem Gerät liegt. Später erneut löschen. Bleibt es dabei, den Support kontaktieren.',
@@ -2297,7 +2297,7 @@ export const de = {
           'Diese Seite wurde verlassen, bevor das Löschen begonnen hat. Zum Löschen den Knopf dafür unter der Liste noch einmal antippen.',
         // The time of change of a file is not known.
         notRecognisable:
-          'Heimro konnte nicht bei jeder Kopie feststellen, wann sie zuletzt geändert wurde, und deshalb nicht sicher erkennen, ob es noch die angezeigten sind. Erneutes Löschen hilft nur, wenn sich das wieder feststellen lässt. Dafür Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Bleibt es dabei, den Support kontaktieren.',
+          'Heimro konnte nicht bei jeder Kopie feststellen, wann sie zuletzt geändert wurde, und deshalb nicht sicher erkennen, ob es noch die angezeigten sind. Erneutes Löschen hilft nur, wenn sich das wieder feststellen lässt. Dafür kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen. Bleibt es dabei, den Support kontaktieren.',
       },
     },
     // Next to a finished backup: previous ones it could not check or protect (ADR-0054, addendum
@@ -2315,7 +2315,7 @@ export const de = {
       // since a later backup does replace it if its ZIP is surely cut short.
       notSyncedDamagedEnd:
         'Heimro konnte auch nicht sicherstellen, dass die neuesten Einträge dauerhaft auf diesem Gerät gespeichert sind. Das neue Backup belegt weiter Speicher, und vielleicht ersetzen es auch spätere Backups nicht. Liegen auf diesem Gerät frühere Backups, belegen auch sie weiter Speicher.',
-      next: 'Das nächste Backup prüft die früheren erneut. Kommt dieser Hinweis dann wieder, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und noch ein Backup erstellen. Hilft auch das nicht, den Support kontaktieren.',
+      next: 'Das nächste Backup prüft die früheren erneut. Kommt dieser Hinweis dann wieder, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und noch ein Backup erstellen. Hilft auch das nicht, den Support kontaktieren.',
       // Above `nextAll`, since the restart leaves the page that shares the new backup.
       newIsComplete:
         'Das gerade erstellte Backup ist vollständig. Es jetzt teilen und an einem anderen Ort ablegen, bevor Heimro geschlossen wird.',
@@ -2324,7 +2324,7 @@ export const de = {
         'Das gerade erstellte Backup enthält alles außer den fehlenden Fotos oder Dokumenten. Es jetzt teilen und an einem anderen Ort ablegen, bevor Heimro geschlossen wird.',
       // Instead of `next` below `all` and `notSynced`: while that lasts, each backup adds a full copy.
       nextAll:
-        'Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und höchstens ein weiteres Backup erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren und bis dahin kein Backup mehr erstellen: Jedes weitere belegt zusätzlich Speicher.',
+        'Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und höchstens ein weiteres Backup erstellen. Kommt dieser Hinweis dann wieder, den Support kontaktieren und bis dahin kein Backup mehr erstellen: Jedes weitere belegt zusätzlich Speicher.',
       // After sharing one of them, instead of `created.waitForArrival`.
       waitForArrival:
         'Erst noch ein Backup erstellen, wenn die Datei am Ziel angekommen ist. Ein weiteres Backup kann auch das geteilte löschen, und die Übertragung könnte abbrechen.',
@@ -2338,7 +2338,7 @@ export const de = {
       // The same next to a protected backup, where "die Backup-Datei" could mean either one.
       new: 'Heimro konnte das Teilen nicht öffnen oder das neue Backup nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, noch ein Backup erstellen.',
       previous:
-        'Heimro konnte das Teilen nicht öffnen oder das Backup vom {{moment}} nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen.',
+        'Heimro konnte das Teilen nicht öffnen oder das Backup vom {{moment}} nicht lesen. Die Daten in Heimro sind unverändert. Erneut teilen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und das Backup erneut erstellen.',
       // Above the message of a failed backup, which says what to do if it fails again.
       previousAfterFailure:
         'Heimro konnte das Teilen nicht öffnen oder das Backup vom {{moment}} nicht lesen. Erneut teilen.',
@@ -2568,7 +2568,7 @@ export const de = {
       storageFull:
         'Auf dem Gerät ist kein Speicher mehr frei. Es wurde nichts geändert. Fotos in der Galerie oder nicht mehr benötigte Apps löschen und erneut versuchen.',
       writeFailed:
-        'Beim Speichern hat das Gerät einen Fehler gemeldet. Es wurde nichts geändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+        'Beim Speichern hat das Gerät einen Fehler gemeldet. Es wurde nichts geändert. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
       commitUncertain:
         'Beim Abschließen des Speicherns hat das Gerät einen Fehler gemeldet. Die Änderung ist vielleicht trotzdem gespeichert. Neu laden und prüfen, ob sie da ist. Fehlt sie, erneut speichern.',
       entityNotFound:
@@ -2583,18 +2583,18 @@ export const de = {
         'Die gewählte Zuordnung passt nicht zu den gespeicherten Daten, zum Beispiel gehört die Wand zu einem anderen Raum. Es wurde nichts geändert. Neu laden und die Zuordnung neu wählen.',
       // Only about the reading: an unconfirmed save may have landed before "Neu laden" failed (#750).
       readFailed:
-        'Beim Lesen der Daten hat das Gerät einen Fehler gemeldet. Das Lesen selbst verändert die Daten nicht. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+        'Beim Lesen der Daten hat das Gerät einen Fehler gemeldet. Das Lesen selbst verändert die Daten nicht. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
       rollbackFailed:
-        'Beim Speichern ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Damit nichts Halbfertiges weitergeschrieben wird, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+        'Beim Speichern ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Damit nichts Halbfertiges weitergeschrieben wird, speichert Heimro bis zum Neustart nichts mehr. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen.',
       restartRequired:
-        'Ein früherer Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten; Eingaben in diesem Fenster gehen beim Neustart verloren. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+        'Ein früherer Speichervorgang konnte nicht sauber abgebrochen werden. Bisher Gespeichertes bleibt erhalten. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen.',
       // A dialog over the old data was still open when a restore replaced them (#304).
       dataReplaced:
         'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Dieser Vorgang gehörte zum Stand davor und wurde nicht ausgeführt. Den Eintrag neu öffnen und erneut versuchen.',
       storedValueUnreadable:
         'Ein gespeicherter Eintrag hat ein Format, das diese Version von Heimro nicht kennt. Heimro hat ihn nicht verändert. Heimro aktualisieren. Hilft das nicht, den Support kontaktieren.',
       unexpected:
-        'Beim Laden oder Speichern ist ein unerwarteter Fehler aufgetreten. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+        'Beim Laden oder Speichern ist ein unerwarteter Fehler aufgetreten. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
       action: {
         retry: 'Erneut versuchen',
         reload: 'Neu laden',
@@ -2714,8 +2714,9 @@ export const de = {
     // Without a safety backup the restore ends or asks a second time (`folderFallback`).
     safetyBackup:
       'Vorher legt Heimro ein Sicherheits-Backup der jetzigen Daten an. Klappt das nicht, ersetzt Heimro nichts, ohne noch einmal zu fragen.',
+    // Names the replacing: the lines before it can speak of closing the app (#766).
     unsavedInput:
-      'Nicht gespeicherte Eingaben auf anderen Seiten gehen dabei verloren. Sie deshalb vorher speichern.',
+      'Nicht gespeicherte Eingaben auf anderen Seiten gehen beim Ersetzen verloren. Sie deshalb vorher speichern.',
     // Before restoring a backup of the lists. `chosen` always (#723); `name` is what its list calls it. The
     // others while the lists have another one (#517, ADR-0034 §4). `moment` is that of the chosen one.
     // `unknown` if nobody knows from when its data is.
@@ -3236,7 +3237,7 @@ export const de = {
     storageFull:
       'Auf dem Gerät ist zu wenig Speicher frei, um die gewählte Datei zu laden. Fotos in der Galerie oder nicht mehr benötigte Apps löschen, dann die Datei erneut wählen. Heimro selbst, die Daten von Heimro und die Backups dabei nicht löschen, sonst können die Daten verloren gehen.',
     failed:
-      'Beim Laden der Datei ist ein unerwarteter Fehler aufgetreten. Die Daten in Heimro sind unverändert. Die Datei erneut wählen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      'Beim Laden der Datei ist ein unerwarteter Fehler aufgetreten. Die Daten in Heimro sind unverändert. Die Datei erneut wählen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
     action: {
       pickAgain: 'Datei erneut wählen',
       manageStorage: 'Speicher verwalten',
@@ -3324,7 +3325,7 @@ export const de = {
     // Replaces `dataAccess.error.maybeSavedTitle` when the COMMIT of the purge reported an error.
     maybePurgedTitle: 'Endgültiges Löschen nicht bestätigt',
     writeFailed:
-      'Beim endgültigen Löschen hat das Gerät einen Fehler gemeldet. Der Eintrag liegt unverändert im Papierkorb. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      'Beim endgültigen Löschen hat das Gerät einen Fehler gemeldet. Der Eintrag liegt unverändert im Papierkorb. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
     commitUncertain:
       'Beim Abschließen des endgültigen Löschens hat das Gerät einen Fehler gemeldet. Der Eintrag ist vielleicht trotzdem gelöscht. Neu laden und prüfen, ob er noch im Papierkorb liegt. Ist er noch da, erneut endgültig löschen.',
     writesBlocked:
@@ -3335,14 +3336,14 @@ export const de = {
     // The database is not open normally (safe mode, or closed after an error). It says nothing about
     // the item: the start may have failed after the data were replaced (#355).
     notNormalMode:
-      'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+      'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen, wieder öffnen und erneut versuchen.',
     // The data were replaced after the confirmation was shown (#354). It says nothing about the
     // item: the new data may hold it or not.
     dataReplaced:
       'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Es wurde nichts gelöscht. Den Papierkorb neu öffnen und nachsehen, was jetzt darin liegt.',
     // `restore.json` or `restore-rollback.json` exists: a restore is not finished.
     restorePending:
-      'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen. Solange ändert Heimro keine Daten. Der Eintrag liegt unverändert im Papierkorb. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+      'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen. Solange ändert Heimro keine Daten. Der Eintrag liegt unverändert im Papierkorb. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen, wieder öffnen und erneut versuchen.',
     checkFailed:
       'Heimro konnte nicht prüfen, ob gerade Daten geändert werden dürfen. Der Eintrag liegt unverändert im Papierkorb. Erneut versuchen.',
     // The dialog of ADR-0026 §2 "Blocks": names the other item in words, never by table or ID,
@@ -3396,7 +3397,7 @@ export const de = {
     // Replaces `dataAccess.error.maybeSavedTitle` when the COMMIT of the restore reported an error.
     maybeRestoredTitle: 'Wiederherstellen nicht bestätigt',
     writeFailed:
-      'Beim Wiederherstellen hat das Gerät einen Fehler gemeldet. Der Eintrag liegt unverändert im Papierkorb. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      'Beim Wiederherstellen hat das Gerät einen Fehler gemeldet. Der Eintrag liegt unverändert im Papierkorb. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
     commitUncertain:
       'Beim Abschließen des Wiederherstellens hat das Gerät einen Fehler gemeldet. Der Eintrag ist vielleicht trotzdem wiederhergestellt. Neu laden und prüfen, ob er noch im Papierkorb liegt. Ist er noch da, erneut wiederherstellen.',
     writesBlocked:
@@ -3472,25 +3473,25 @@ export const de = {
     // Also a group that changed after the confirmation, which is left in the trash. After a failed
     // commit it is not certain whether a group is still there, so the text claims no more.
     someFailed_one:
-      '{{number}} Eintrag ließ sich nicht endgültig löschen oder hat sich seit der Bestätigung geändert. Was endgültig gelöscht ist, bleibt gelöscht. Neu laden, um zu sehen, was noch im Papierkorb liegt, dann erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      '{{number}} Eintrag ließ sich nicht endgültig löschen oder hat sich seit der Bestätigung geändert. Was endgültig gelöscht ist, bleibt gelöscht. Neu laden, um zu sehen, was noch im Papierkorb liegt, dann erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
     someFailed_other:
-      '{{number}} Einträge ließen sich nicht endgültig löschen oder haben sich seit der Bestätigung geändert. Was endgültig gelöscht ist, bleibt gelöscht. Neu laden, um zu sehen, was noch im Papierkorb liegt, dann erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen und wieder öffnen.',
+      '{{number}} Einträge ließen sich nicht endgültig löschen oder haben sich seit der Bestätigung geändert. Was endgültig gelöscht ist, bleibt gelöscht. Neu laden, um zu sehen, was noch im Papierkorb liegt, dann erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen.',
     // A rollback failed: the connection is closed until the app restarts, and the last group's
     // state is not certain.
     stopped:
-      'Beim Leeren des Papierkorbs hat das Gerät einen Fehler gemeldet. Was endgültig gelöscht ist, bleibt gelöscht. Bis zum Neustart ändert Heimro keine Daten. Heimro ganz schließen und wieder öffnen, dann im Papierkorb nachsehen, was noch darin liegt, und erneut versuchen.',
+      'Beim Leeren des Papierkorbs hat das Gerät einen Fehler gemeldet. Was endgültig gelöscht ist, bleibt gelöscht. Bis zum Neustart ändert Heimro keine Daten. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen, im Papierkorb nachsehen, was noch darin liegt, und erneut versuchen.',
     // The run ended with an error before it went through every group.
     runFailed:
       'Beim Leeren des Papierkorbs ist ein Fehler aufgetreten. Was endgültig gelöscht ist, bleibt gelöscht, alles andere liegt unverändert im Papierkorb. Neu laden und erneut versuchen.',
     // Says nothing about the trash, as `trashPurge.notNormalMode` (#355).
     notNormalMode:
-      'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+      'Heimro kann die Daten gerade nicht ändern. Es wurde nichts gelöscht. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen, wieder öffnen und erneut versuchen.',
     // The data were replaced after the confirmation was shown (#354): nothing was deleted at all.
     notEmptiedTitle: 'Papierkorb nicht geleert',
     dataReplaced:
       'Heimro hat die Daten inzwischen neu geladen, zum Beispiel aus einem Backup. Es wurde nichts gelöscht. Den Papierkorb neu öffnen und nachsehen, was jetzt darin liegt.',
     restorePending:
-      'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen. Solange ändert Heimro keine Daten. Der Papierkorb ist unverändert. Heimro ganz schließen und wieder öffnen, dann erneut versuchen.',
+      'Eine Wiederherstellung aus einem Backup ist noch nicht abgeschlossen. Solange ändert Heimro keine Daten. Der Papierkorb ist unverändert. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen, wieder öffnen und erneut versuchen.',
     checkFailed:
       'Heimro konnte nicht prüfen, ob gerade Daten geändert werden dürfen. Der Papierkorb ist unverändert. Erneut versuchen.',
     readFailed:

@@ -70,7 +70,7 @@ describe('repositoryErrorKeys', () => {
     expect(textsOf(keys).message).toContain('früherer Speichervorgang');
     expect(textsOf(keys).message).toContain('Bisher Gespeichertes bleibt erhalten');
     expect(textsOf(keys).message).toContain(
-      'Eingaben in diesem Fenster gehen beim Neustart verloren',
+      'Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren',
     );
     expect(textsOf(keys).message).toContain('Heimro ganz schließen');
     expect(textsOf(keys).message).not.toContain('Beim Speichern ist ein Fehler aufgetreten');

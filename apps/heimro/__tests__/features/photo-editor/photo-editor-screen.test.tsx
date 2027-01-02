@@ -327,7 +327,7 @@ describe('PhotoEditorScreen', () => {
     expect(screen.queryByTestId(markingTestId(BROKEN.id), HIDDEN)).toBeNull();
     expect(
       screen.getByText(
-        '2 Markierungen auf diesem Foto sind beschädigt und werden nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Heimro neu starten; bleibt der Hinweis, den Support kontaktieren.',
+        '2 Markierungen auf diesem Foto sind beschädigt und werden nicht angezeigt. Das Foto und die anderen Markierungen sind unverändert. Ein Neustart von Heimro kann helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen und wieder öffnen. Bleibt der Hinweis, den Support kontaktieren.',
       ),
     ).toBeOnTheScreen();
   });
