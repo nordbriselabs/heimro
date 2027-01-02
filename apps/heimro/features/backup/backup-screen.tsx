@@ -90,7 +90,12 @@ import { offeredRestore, useRestore, type OfferedRestore } from './use-restore';
 import { useSafetyBackup, type SafetyBackupProgress } from './use-safety-backup';
 import { useSafetyBackupList } from './use-safety-backup-list';
 import { useSafetyDeletion } from './use-safety-deletion';
-import { sharesBySection, useSupportData, type SupportDataProgress } from './use-support-data';
+import {
+  sharesBySection,
+  useSupportData,
+  type SupportDataOnDevice,
+  type SupportDataProgress,
+} from './use-support-data';
 
 /** Props of `BackupScreen`. */
 export interface BackupScreenProps {
@@ -245,7 +250,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     copyBusy,
     isDeleting,
     deletionOffer,
-    supportFileOnDevice: supportData.file !== null,
+    supportFile: supportData.file,
     safetyCopyOnDevice: safetyBackup.copy !== null,
   });
   const zipsInMessage = zipsOfMessage(view);
@@ -501,8 +506,8 @@ interface MessageInput {
   readonly isDeleting: boolean;
   /** The backup to propose for deletion if there is too little storage (#291). */
   readonly deletionOffer: DeletionOfferView;
-  /** Whether a support data file still takes up storage. */
-  readonly supportFileOnDevice: boolean;
+  /** The support data file that takes up storage, or may do so with `not-deleted`; null without one. */
+  readonly supportFile: SupportDataOnDevice | null;
   /** Whether the copy of a safety backup still takes up storage. */
   readonly safetyCopyOnDevice: boolean;
 }
@@ -562,7 +567,7 @@ function useMessage(input: MessageInput): Message | null {
           ...error.lines,
           ...(isFull ? deletionOffer.lines : []),
           ...(isFull && input.safetyCopyOnDevice ? [t('backup.safety.takesStorage')] : []),
-          ...(isFull && input.supportFileOnDevice ? [t('supportData.takesStorage')] : []),
+          ...(isFull ? supportFileStorageLines(input.supportFile, t) : []),
         ];
         return { ...error, lines, buttons };
       }
@@ -634,6 +639,17 @@ function useMessage(input: MessageInput): Message | null {
       };
     }
   }
+}
+
+/** That the support data file takes up storage, or only that it may if nobody knows whether it is gone. */
+function supportFileStorageLines(
+  file: SupportDataOnDevice | null,
+  t: TFunction,
+): readonly string[] {
+  if (file === null) return [];
+  return [
+    file.status === 'not-deleted' ? t('supportData.mayTakeStorage') : t('supportData.takesStorage'),
+  ];
 }
 
 /**

@@ -17,6 +17,7 @@ import {
 import type { MissingSupportData } from '../../../services/backup/support-data-gaps';
 import type { AskDialog, Dialog } from '../../../services/dialog';
 import { blur, refocus } from '../../../test-support/fake-focus';
+import { copiesBeforeRestoreOf } from '../../../test-support/copies-before-restore';
 import { keptBackupsOf } from '../../../test-support/kept-backups';
 import { NO_RESTORE } from '../../../test-support/no-restore-service';
 
@@ -736,6 +737,7 @@ describe('a new backup while the shared file is still there', () => {
     failure: { code: 'snapshot-failed', step: 'B3', reason: 'timeout' },
   } as CreateBackupOutcome;
   const TAKES_STORAGE = /^Auch die Datei für den Support belegt noch Speicher/;
+  const MAY_TAKE_STORAGE = /^Vielleicht belegt auch die Datei für den Support noch Speicher/;
 
   /** A service whose first backup fails with ways out and whose second ends with `second`. */
   const thenEnding = (second: Promise<CreateBackupOutcome>) =>
@@ -770,6 +772,7 @@ describe('a new backup while the shared file is still there', () => {
 
     expect(screen.getByText(/mindestens 513 MB frei/)).toBeOnTheScreen();
     expect(screen.getByText(TAKES_STORAGE)).toBeOnTheScreen();
+    expect(screen.queryByText(MAY_TAKE_STORAGE)).toBeNull();
     // Never on its own: the target may still be reading the file.
     expect(calls).not.toContain('discard');
     await blur();
@@ -777,8 +780,23 @@ describe('a new backup while the shared file is still there', () => {
     expect(screen.queryByText(TAKES_STORAGE)).toBeNull();
   });
 
+  // Only the copies from before a restore can be shared next to this failure.
+  it('says so for a written file too, while its share dialog is open', async () => {
+    await renderFailed({
+      create: () => Promise.resolve(NO_SPACE),
+      copiesBeforeRestore: () => Promise.resolve(copiesBeforeRestoreOf([1000])),
+      shareSupportData: () => new Promise(() => undefined),
+    });
+    expect(screen.queryByText(TAKES_STORAGE)).toBeNull();
+
+    await press('Kopie für den Support teilen, aus der Zeit vor einer Wiederherstellung');
+
+    expect(screen.getByText(TAKES_STORAGE)).toBeOnTheScreen();
+    expect(screen.queryByText(MAY_TAKE_STORAGE)).toBeNull();
+  });
+
   it.each([
-    ['says so too for a file that could be neither shared nor deleted', false],
+    ['says only that a file may take storage if it could be neither shared nor deleted', false],
     ['says nothing about storage once the file whose share failed is deleted', true],
   ])('%s, without asking to wait for it', async (_case, isDeleted) => {
     await renderFailed({
@@ -791,7 +809,8 @@ describe('a new backup while the shared file is still there', () => {
 
     await press('Erneut versuchen');
 
-    expect(screen.queryAllByText(TAKES_STORAGE)).toHaveLength(isDeleted ? 0 : 1);
+    expect(screen.queryAllByText(MAY_TAKE_STORAGE)).toHaveLength(isDeleted ? 0 : 1);
+    expect(screen.queryByText(TAKES_STORAGE)).toBeNull();
     expect(screen.queryByText(LEAVE_LATER)).toBeNull();
   });
 
@@ -799,6 +818,7 @@ describe('a new backup while the shared file is still there', () => {
     const { calls } = await renderFailed({ create: thenEnding(Promise.resolve(NO_SPACE)) });
     await press('Erneut versuchen');
     expect(screen.queryByText(TAKES_STORAGE)).toBeNull();
+    expect(screen.queryByText(MAY_TAKE_STORAGE)).toBeNull();
     expect(calls).toEqual([]);
   });
 
