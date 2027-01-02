@@ -97,7 +97,7 @@ export function CopiesShareStatus({ share, manageStorage }: CopiesShareStatusPro
 
 /**
  * After sharing: stay until the file arrived, since leaving deletes it. Or that a file which could not be
- * shared may still be there (#748). The screen shows it as long as the file is there, also while a new
+ * deleted may still be there (#748). The screen shows it as long as the file is there, also while a new
  * backup runs and after it.
  */
 export function SupportDataWaitNote({ file }: { readonly file: SupportDataOnDevice | null }) {

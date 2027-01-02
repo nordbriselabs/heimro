@@ -2276,9 +2276,9 @@ export const de = {
           'Backups, beiseitegelegte Daten und Kopien, die nicht in dieser Liste stehen, löscht Heimro dabei nicht. Auch sie können Einträge enthalten, die inzwischen endgültig gelöscht sind.',
         deleted_one: 'Die Kopie aus der Nachfrage ist gelöscht.',
         deleted_other: 'Alle {{count}} Kopien aus der Nachfrage sind gelöscht.',
-        // After `deleted` or `failed`, while the file shared before the delete is there (#748).
+        // After `deleted` or `failed`, unless the file written before the delete is gone (#748).
         inSupportFile:
-          'Die Datei für den Support liegt noch auf diesem Gerät und enthält weiterhin Kopien aus der Zeit vor einer Wiederherstellung. Heimro löscht sie, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
+          'Die Datei für den Support liegt vielleicht noch auf diesem Gerät und enthält dann weiterhin Kopien aus der Zeit vor einer Wiederherstellung. Heimro löscht sie, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
         // Some can be gone, or all without the app being able to tell.
         failed:
           'Heimro konnte nicht alles löschen oder nicht feststellen, ob alles gelöscht ist. Ein Teil der Kopien kann schon endgültig gelöscht sein, andere liegen vielleicht noch auf diesem Gerät.',
@@ -2455,9 +2455,9 @@ export const de = {
     // does writing another one, such as that of the copies from before a restore.
     shared:
       'Heimro löscht die Datei für den Support, sobald diese Seite verlassen oder eine andere Datei für den Support erstellt wird. Deshalb die Seite erst verlassen, wenn die Datei am Ziel angekommen ist, und auch erst dann etwas anderes für den Support teilen.',
-    // The file could not be shared, and deleting it right away failed (#748).
+    // Deleting the file failed or cannot run, after it could not be shared or replaced (#748).
     notDeleted:
-      'Die Datei für den Support ließ sich nicht teilen und liegt vielleicht noch auf diesem Gerät. Sie ist nicht verschlüsselt. Heimro löscht sie, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
+      'Die Datei für den Support liegt vielleicht noch auf diesem Gerät. Sie ist nicht verschlüsselt. Heimro löscht sie, sobald diese Seite verlassen wird. Klappt das nicht, versucht Heimro es bei einem späteren Start noch einmal.',
     // The file lacks something that is on the device (ADR-0050).
     missing: {
       title: 'Datei für den Support ist unvollständig',
