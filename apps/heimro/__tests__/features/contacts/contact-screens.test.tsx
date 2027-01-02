@@ -415,7 +415,7 @@ describe('Kontakt bearbeiten', () => {
     expect(alert.shown()).toHaveLength(1);
   });
 
-  it('leads back to the list when the contact was deleted for good meanwhile', async () => {
+  it('says that the contact was deleted for good, and keeps the input (#763)', async () => {
     const store = newStore([PLUMBER]);
     const alert = spyOnAlert();
     const rendered = await open(store, EDIT_ROUTE);
@@ -426,8 +426,15 @@ describe('Kontakt bearbeiten', () => {
 
     await press('Neu laden');
 
+    expect(rendered.getPathname()).toBe('/documents/contact/edit');
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull();
+    expect(valueOf('Name')).toBe('Anders');
+    await goBack();
+    expect(alert.last().title).toBe('Eingaben verwerfen?');
+    await alert.press('Verwerfen');
     expect(rendered.getPathname()).toBe('/documents');
-    expect(alert.shown()).toEqual([]);
+    expect(store.contacts()).toEqual([]);
   });
 });
 

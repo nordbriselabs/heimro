@@ -185,6 +185,27 @@ describe('FirstRoomStep', () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
+  it('says that the room is in the trash, and goes on with it once it is back (#763)', async () => {
+    const { store, onCreated } = await renderStep();
+    store.queueFailure({ kind: 'landThenFail', error: UNCERTAIN });
+    await press('Küche');
+    const roomId = store.rooms[0]?.id ?? '';
+    store.removeRoom(roomId);
+
+    await press('Neu laden');
+    expect(screen.getByRole('header', { name: 'Eintrag gelöscht' })).toBeOnTheScreen();
+    expect(screen.queryByText(/noch nicht angelegt/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Raum anlegen' })).toBeNull();
+    expect(screen.getByLabelText('Eigener Name').props.value).toBe('Küche');
+    expect(screen.getByRole('button', { name: 'Überspringen' })).toBeOnTheScreen();
+    expect(onCreated).not.toHaveBeenCalled();
+
+    store.restoreRoom(roomId);
+    await press('Neu laden');
+    expect(store.createCalls).toHaveLength(1);
+    expect(onCreated.mock.calls).toEqual([[roomId]]);
+  });
+
   it('renames the room that landed to the name typed since, before the camera opens (#760)', async () => {
     const { store, onCreated, onSkip } = await renderStep();
     store.queueFailure({ kind: 'landThenFail', error: UNCERTAIN });

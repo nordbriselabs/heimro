@@ -13,7 +13,11 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
-import { EntryDeletedError, ParentDeletedError } from '../../services/data-access/entry-deleted';
+import {
+  EntryDeletedError,
+  isInTrash,
+  ParentDeletedError,
+} from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import {
   compareCreated,
@@ -94,18 +98,24 @@ export function renameFloor(
 
 /**
  * After an uncertain or refused create: if the Floor is stored, `compareCreated` says whether under
- * the typed name; `failed` with `ParentDeletedError` if it is not and its Property is gone, as
- * saving again could not help; stays otherwise, so the same ID is saved again.
+ * the typed name; `failed` with `ParentDeletedError` if its Property is gone, or `EntryDeletedError`
+ * if the Floor is in the trash (#763), as saving again could not help; stays otherwise, so the same
+ * ID is saved again.
  */
 export function recheckCreatedFloor(
-  repositories: Pick<Repositories, 'floor' | 'property'>,
+  repositories: Pick<Repositories, 'floor' | 'property' | 'trash'>,
   request: NewFloorRequest,
 ): RoomRecheck {
   return readSafely(() => {
     const stored = repositories.floor.findById(request.floorId);
     if (stored !== null) return compareCreated(stored, checkFloorPatch({ name: request.name }));
-    return repositories.property.findById(request.propertyId) === null
-      ? { kind: 'failed', error: new ParentDeletedError('property') }
+    if (repositories.property.findById(request.propertyId) === null) {
+      return { kind: 'failed', error: new ParentDeletedError('property') };
+    }
+    return isInTrash(() =>
+      repositories.trash.countCascade({ entity: 'floor', id: request.floorId }),
+    )
+      ? { kind: 'failed', error: new EntryDeletedError() }
       : { kind: 'stay' };
   });
 }

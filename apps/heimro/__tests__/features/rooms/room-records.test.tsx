@@ -24,6 +24,7 @@ import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-librar
 import { AccessibilityInfo, Text } from 'react-native';
 
 import type { ReadyDataAccess } from '../../../services/data-access/data-access';
+import { spyOnAlert } from '../../../test-support/alert-spy';
 import type { NodeContainer } from '../../../test-support/node-expo-platform';
 
 type Platform = typeof import('../../../test-support/node-expo-platform');
@@ -474,7 +475,7 @@ describe('the way out of an entry that is gone, from the Home tab', () => {
     expect(view.getPathname()).toBe(`/room/${roomId}`);
   });
 
-  it('closes the form of a contact deleted for good after "Neu laden"', async () => {
+  it('keeps the input of a contact deleted for good after "Neu laden" (#763)', async () => {
     const contactId = valueOf(
       access.repositories.contact.create(access.newId(), {
         propertyId,
@@ -500,10 +501,14 @@ describe('the way out of an entry that is gone, from the Home tab', () => {
     const group = access.repositories.trash.describeGroup({ entity: 'contact', id: contactId });
     expect(await purgeTrashGroupLive(group, access)).toMatchObject({ kind: 'purged' });
     await press('Neu laden');
-    expect(view.getPathname()).toBe('/documents');
+    expect(view.getPathname()).toBe('/documents/contact/edit');
+    expect(screen.getByRole('header', { name: 'Eintrag gelöscht' })).toBeOnTheScreen();
+    expect(screen.getByLabelText('Name').props.value).toBe('Anders');
 
     // The contact's page below it is still there, and says that the contact is gone.
-    await openTab('Home');
+    const alert = spyOnAlert();
+    await goBack();
+    await alert.press('Verwerfen');
     expect(view.getPathname()).toBe(`/documents/contact/${contactId}`);
     expect(screen.getByRole('header', { name: 'Kontakt nicht gefunden' })).toBeOnTheScreen();
   });

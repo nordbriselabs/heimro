@@ -13,7 +13,11 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
-import { ParentDeletedError } from '../../services/data-access/entry-deleted';
+import {
+  EntryDeletedError,
+  isInTrash,
+  ParentDeletedError,
+} from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import {
   compareCreated,
@@ -93,8 +97,9 @@ export function renameWall(
 
 /**
  * After an uncertain or refused create: if the Wall is stored, `compareCreated` says whether under
- * the typed name; `failed` with `ParentDeletedError` if it is not and its Room is gone, as saving
- * again could not help; stays otherwise, so the same ID is saved again.
+ * the typed name; `failed` with `ParentDeletedError` if its Room is gone, or `EntryDeletedError` if
+ * the Wall is in the trash (#763), as saving again could not help; stays otherwise, so the same ID is
+ * saved again.
  */
 export function recheckCreatedWall(
   repositories: Pick<Repositories, 'wall' | 'room'>,
@@ -103,8 +108,11 @@ export function recheckCreatedWall(
   return readSafely(() => {
     const stored = repositories.wall.findById(request.wallId);
     if (stored !== null) return compareCreated(stored, checkWallPatch({ name: request.name }));
-    return repositories.room.findById(request.roomId) === null
-      ? { kind: 'failed', error: new ParentDeletedError('room') }
+    if (repositories.room.findById(request.roomId) === null) {
+      return { kind: 'failed', error: new ParentDeletedError('room') };
+    }
+    return isInTrash(() => repositories.wall.countCascade(request.wallId))
+      ? { kind: 'failed', error: new EntryDeletedError() }
       : { kind: 'stay' };
   });
 }

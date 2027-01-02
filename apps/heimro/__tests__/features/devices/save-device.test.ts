@@ -225,6 +225,23 @@ describe('recheckDevice', () => {
     expect(recheckDevice(repositories, NEW, INPUT).kind).toBe('saved');
   });
 
+  it('says that the home of a new device is deleted, also if the device went with it (#763)', () => {
+    const store = newStore([]);
+    const { repositories } = store.access;
+    const homeDeleted = { kind: 'failed', error: { code: 'parentDeleted', parent: 'property' } };
+    store.queueFailure({ kind: 'landThenFail', error: COMMIT_FAILED });
+    saveDevice(repositories, NEW, INPUT);
+    store.remove('property', HOUSE_ID);
+    store.remove('device', DEVICE_ID);
+
+    expect(recheckDevice(repositories, NEW, INPUT)).toMatchObject(homeDeleted);
+    // A stored device only says that it is deleted itself.
+    expect(recheckDevice(repositories, STORED, INPUT)).toEqual({
+      kind: 'failed',
+      error: expect.any(EntryDeletedError),
+    });
+  });
+
   it('hands over a failed read', () => {
     const store = newStore([]);
     const { device } = store.access.repositories;

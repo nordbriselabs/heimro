@@ -16,7 +16,11 @@ import {
   type ValidationIssue,
 } from '@nordbrise/home-core';
 
-import { EntryDeletedError, isInTrash } from '../../services/data-access/entry-deleted';
+import {
+  EntryDeletedError,
+  isInTrash,
+  ParentDeletedError,
+} from '../../services/data-access/entry-deleted';
 import type { Repositories } from '../../services/data-access/guarded-repositories';
 import { parseDayText, textOfDay } from '../ui/day-text';
 
@@ -80,8 +84,9 @@ export type DeviceSaveOutcome =
 
 /**
  * What "Neu laden" found after an uncertain save: the input is stored (`saved`, the try landed), it
- * is not, or the read failed. A Device that is deleted is `failed` with `EntryDeletedError`: nobody
- * can say whether the try landed before, and the form keeps the input until it is restored.
+ * is not, or the read failed. A Device that is deleted is `failed` with `EntryDeletedError`, and a
+ * new one whose Property is gone with `ParentDeletedError` (#763): nobody can say whether the try
+ * landed before, and the form keeps the input until it is restored.
  */
 export type DeviceRecheck =
   | { readonly kind: 'saved'; readonly device: Device }
@@ -119,7 +124,7 @@ export function saveDevice(
  * a failed read comes back as `failed`.
  */
 export function recheckDevice(
-  repositories: Pick<Repositories, 'device'>,
+  repositories: Pick<Repositories, 'device' | 'property'>,
   target: DeviceTarget,
   input: DeviceFormInput,
 ): DeviceRecheck {
@@ -128,7 +133,11 @@ export function recheckDevice(
     if (stored !== null) {
       return holdsInput(stored, input) ? { kind: 'saved', device: stored } : { kind: 'not-saved' };
     }
-    return target.kind === 'stored' || isInTrash(repositories.device, target.id)
+    // A new Device can only be saved while its Property is there.
+    if (target.kind === 'new' && repositories.property.findById(target.propertyId) === null) {
+      return { kind: 'failed', error: new ParentDeletedError('property') };
+    }
+    return target.kind === 'stored' || isInTrash(() => repositories.device.countCascade(target.id))
       ? { kind: 'failed', error: new EntryDeletedError() }
       : { kind: 'not-saved' };
   } catch (error: unknown) {

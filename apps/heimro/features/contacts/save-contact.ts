@@ -65,14 +65,12 @@ export type ContactSaveOutcome =
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /**
- * What "Neu laden" found after an uncertain or refused save: a stored Contact is deleted for good
- * (`leave`), the input is stored (`saved`, the earlier try landed), it is not, or the read failed. A
- * Contact that lies in the trash is `failed` with `EntryDeletedError`, and a new one whose Property
- * is gone with `ParentDeletedError` (#760): their messages say to restore it first, and not whether
- * the earlier try landed.
+ * What "Neu laden" found after an uncertain or refused save: the input is stored (`saved`, the
+ * earlier try landed), it is not, or the read failed. A Contact that is deleted, in the trash or for
+ * good (#763), is `failed` with `EntryDeletedError`, and a new one whose Property is gone with
+ * `ParentDeletedError` (#760): their messages say what to do, and not whether the earlier try landed.
  */
 export type ContactRecheck =
-  | { readonly kind: 'leave' }
   | { readonly kind: 'saved'; readonly contact: Contact }
   | { readonly kind: 'not-saved' }
   | { readonly kind: 'failed'; readonly error: unknown };
@@ -102,9 +100,9 @@ export function saveContact(
 
 /**
  * After an uncertain or refused save: reads the Contact of `target` and compares it with `input`.
- * Never throws: a failed read comes back as `failed`, and so does a Contact in the trash. Saving
- * that one again would only end in `entity-deleted` once more, so the form does not offer it; it
- * keeps the input until the user has restored the Contact (#481, #672).
+ * Never throws: a failed read comes back as `failed`, and so does a deleted Contact. Saving that one
+ * again could not work, so the form does not offer it; it keeps the input, also until the user has
+ * restored the Contact (#481, #672).
  */
 export function recheckContact(
   repositories: Pick<Repositories, 'contact' | 'property'>,
@@ -120,10 +118,9 @@ export function recheckContact(
     if (target.kind === 'new' && repositories.property.findById(target.propertyId) === null) {
       return { kind: 'failed', error: new ParentDeletedError('property') };
     }
-    if (isInTrash(repositories.contact, target.id)) {
-      return { kind: 'failed', error: new EntryDeletedError() };
-    }
-    return target.kind === 'new' ? { kind: 'not-saved' } : { kind: 'leave' };
+    return target.kind === 'stored' || isInTrash(() => repositories.contact.countCascade(target.id))
+      ? { kind: 'failed', error: new EntryDeletedError() }
+      : { kind: 'not-saved' };
   } catch (error: unknown) {
     return { kind: 'failed', error };
   }

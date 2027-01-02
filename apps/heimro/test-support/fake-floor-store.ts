@@ -7,11 +7,13 @@
  * does not name every Floor of the Property exactly once is refused with `order-mismatch`, as in
  * `home-core`. A queued failure is thrown before anything is stored, as a failed write
  * transaction leaves nothing behind; `landThenFail` stores first and then throws, like a `COMMIT`
- * that reported an error but landed. A queued read failure makes the next Floor read throw. Every
- * other method is missing, so a test that needs more fails loudly. Outside `__tests__/`, because
- * Jest runs every file there as a test file. Import it from tests only. Synthetic data only.
+ * that reported an error but landed. A queued read failure makes the next Floor read throw.
+ * `trash.countCascade` takes every root for a Floor. Every other method is missing, so a test that
+ * needs more fails loudly. Outside `__tests__/`, because Jest runs every file there as a test file.
+ * Import it from tests only. Synthetic data only.
  */
 import {
+  type CascadeRoot,
   createFloor,
   DatabaseError,
   type EntityId,
@@ -26,6 +28,7 @@ import type { ReadyDataAccess } from '../services/data-access/data-access';
 import type { Repositories } from '../services/data-access/guarded-repositories';
 import type { QueuedFailure } from './fake-property-store';
 import { syntheticFloor } from './fake-read-access';
+import { fakeTrashedRows } from './fake-trashed-rows';
 
 /** One call of `floor.create`, as the fake received it. */
 export interface FloorCreateCall {
@@ -81,8 +84,12 @@ export interface FakeFloorStore {
   queueReadFailure(error: unknown): void;
   /** Adds a Floor at the end, as if it had been created on another screen. */
   addFloor(floor: Floor): void;
-  /** Takes the Floor `id` out, as if it had gone to the trash on another screen. */
+  /** Moves the Floor `id` to the trash, as deleting it on another screen would. */
   removeFloor(id: EntityId): void;
+  /** Takes the Floor `id` out of the trash again. */
+  restoreFloor(id: EntityId): void;
+  /** Deletes the Floor `id` in the trash for good. */
+  purgeFloor(id: EntityId): void;
   /** Takes the Property `id` out, as if it had gone to the trash on another screen. */
   removeProperty(id: EntityId): void;
 }
@@ -91,6 +98,7 @@ export interface FakeFloorStore {
 export function fakeFloorStore(data: FakeFloorStoreData): FakeFloorStore {
   const properties = [...data.properties];
   const floors = [...(data.floors ?? [])];
+  const trash = fakeTrashedRows('floor', floors);
   const createCalls: FloorCreateCall[] = [];
   const updateCalls: FloorUpdateCall[] = [];
   const reorderCalls: FloorReorderCall[] = [];
@@ -115,7 +123,7 @@ export function fakeFloorStore(data: FakeFloorStoreData): FakeFloorStore {
     if (!checked.ok) return checked;
     const failure = failures.shift();
     if (failure?.kind === 'throw') throw failure.error;
-    if (floors.some((floor) => floor.id === id)) {
+    if (floors.some((floor) => floor.id === id) || trash.has(id)) {
       throw new DatabaseError({ code: 'entity-exists', entity: 'floor', id });
     }
     if (!properties.some((property) => property.id === input.propertyId)) {
@@ -141,7 +149,7 @@ export function fakeFloorStore(data: FakeFloorStoreData): FakeFloorStore {
     const index = floors.findIndex((floor) => floor.id === id);
     const stored = floors[index];
     if (stored === undefined) {
-      throw new DatabaseError({ code: 'entity-not-found', entity: 'floor', id });
+      throw trash.goneError(id);
     }
     const checked = checkFloor(id, stored.propertyId, patch.name ?? stored.name);
     if (!checked.ok) {
@@ -199,6 +207,7 @@ export function fakeFloorStore(data: FakeFloorStoreData): FakeFloorStore {
       },
     },
     room: { listByFloor: () => [] },
+    trash: { countCascade: ({ id }: CascadeRoot) => trash.countCascade(id) },
   };
   return {
     // Only the listed methods exist; the cast is the point of a partial fake.
@@ -210,10 +219,9 @@ export function fakeFloorStore(data: FakeFloorStoreData): FakeFloorStore {
     queueFailure: (failure) => failures.push(failure),
     queueReadFailure: (error) => readFailures.push(error),
     addFloor: (floor) => floors.push(floor),
-    removeFloor: (id) => {
-      const index = floors.findIndex((floor) => floor.id === id);
-      if (index >= 0) floors.splice(index, 1);
-    },
+    removeFloor: trash.remove,
+    restoreFloor: trash.restore,
+    purgeFloor: trash.purge,
     removeProperty: (id) => {
       const index = properties.findIndex((property) => property.id === id);
       if (index >= 0) properties.splice(index, 1);

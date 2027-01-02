@@ -30,6 +30,7 @@ import type { ReadyDataAccess } from '../services/data-access/data-access';
 import type { Repositories } from '../services/data-access/guarded-repositories';
 import type { QueuedFailure } from './fake-property-store';
 import { syntheticFloor, syntheticWall } from './fake-read-access';
+import { fakeTrashedRows } from './fake-trashed-rows';
 
 /** One call of `wall.create`, as the fake received it. */
 export interface WallCreateCall {
@@ -121,14 +122,19 @@ export interface FakeWallStore {
   queuePhotoReadFailure(error: unknown): void;
   /** Takes the Room `id` out, as if it had gone to the trash on another screen. */
   removeRoom(id: EntityId): void;
-  /** Takes the Wall `id` and its Photos out, as its trash cascade does. */
+  /** Moves the Wall `id` to the trash and takes its Photos out, as its trash cascade does. */
   removeWall(id: EntityId): void;
+  /** Takes the Wall `id` out of the trash again, without its Photos. */
+  restoreWall(id: EntityId): void;
+  /** Deletes the Wall `id` in the trash for good. */
+  purgeWall(id: EntityId): void;
 }
 
 /** A store over `data` whose `newId` hands out `01900000-0000-7000-8000-00000000c<n>`. */
 export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
   const rooms = [...data.rooms];
   const walls = [...(data.walls ?? [])];
+  const trash = fakeTrashedRows('wall', walls);
   const photos = [...(data.photos ?? [])];
   const createCalls: WallCreateCall[] = [];
   const updateCalls: WallUpdateCall[] = [];
@@ -151,7 +157,7 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
     if (!checked.ok) return checked;
     const failure = failures.shift();
     if (failure?.kind === 'throw') throw failure.error;
-    if (walls.some((wall) => wall.id === id)) {
+    if (walls.some((wall) => wall.id === id) || trash.has(id)) {
       throw new DatabaseError({ code: 'entity-exists', entity: 'wall', id });
     }
     if (!rooms.some((room) => room.id === input.roomId)) {
@@ -168,7 +174,7 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
     const index = walls.findIndex((wall) => wall.id === id);
     const stored = walls[index];
     if (stored === undefined) {
-      throw new DatabaseError({ code: 'entity-not-found', entity: 'wall', id });
+      throw trash.goneError(id);
     }
     const checked = checkWallPatch(patch);
     if (!checked.ok) return checked;
@@ -189,6 +195,7 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
         throwQueuedRead();
         return walls.find((wall) => wall.id === id) ?? null;
       },
+      countCascade: trash.countCascade,
       listByRoom: (roomId: EntityId) => {
         throwQueuedRead();
         return walls.filter((wall) => wall.roomId === roomId);
@@ -221,11 +228,12 @@ export function fakeWallStore(data: FakeWallStoreData): FakeWallStore {
       if (index >= 0) rooms.splice(index, 1);
     },
     removeWall: (id) => {
-      const index = walls.findIndex((wall) => wall.id === id);
-      if (index >= 0) walls.splice(index, 1);
+      trash.remove(id);
       for (let at = photos.length - 1; at >= 0; at -= 1) {
         if (photos[at]?.wallId === id) photos.splice(at, 1);
       }
     },
+    restoreWall: trash.restore,
+    purgeWall: trash.purge,
   };
 }
