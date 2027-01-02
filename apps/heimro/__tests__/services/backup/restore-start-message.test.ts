@@ -96,6 +96,22 @@ describe('restoreStartMessage', () => {
     expect(text.includes('den Support kontaktieren')).toBe(actions.includes('contact-support'));
   });
 
+  // #747
+  it.each(EVERY_REFUSAL.filter(([, refusal]) => show(refusal).text.includes(CLOSE_APP)))(
+    'warns of a photo that was just taken, too, before it asks to close the app: %s',
+    (_, refusal) => {
+      const { text } = show(refusal);
+
+      const warning = text.indexOf(
+        'gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto.',
+      );
+      const advice = text.indexOf('ein fehlendes Foto danach neu aufnehmen.');
+      expect(warning).toBeGreaterThan(-1);
+      expect(advice).toBeGreaterThan(warning);
+      expect(text.indexOf(CLOSE_APP)).toBeGreaterThan(advice);
+    },
+  );
+
   it.each(REASONS)('has the right buttons for %s', (reason) => {
     expect(show(refused(reason)).actions).toEqual(EXPECTED[reason]);
   });

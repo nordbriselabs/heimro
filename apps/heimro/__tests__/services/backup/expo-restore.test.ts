@@ -15,6 +15,7 @@ import {
   shownRestore,
 } from '../../../services/backup/shown-restore';
 import { CONNECTION_CALL_TIMEOUT_MS } from '../../../services/backup/stuck-call';
+import { markCheckStuck } from '../../../services/backup/stuck-check';
 import { onDataAccessRenewed } from '../../../services/data-access/data-access-slot';
 import {
   heldDatabase,
@@ -22,6 +23,7 @@ import {
   releaseDatabase,
 } from '../../../services/database/live-database-slot';
 import type { DatabaseStatus } from '../../../services/database/start-database';
+import { appFileSaveGuard } from '../../../services/files/file-save-guard';
 import { sessionWalCheckpointMisses } from '../../../services/housekeeping/wal-checkpoint-misses';
 import { craftBackup, inWalMode } from '../../../test-support/crafted-backup';
 import {
@@ -712,5 +714,19 @@ describe('a backup or restore that hangs for good', () => {
     expect(waiting.onStuck).toHaveBeenCalledTimes(1);
     expect(settled).not.toHaveBeenCalled();
     await expectAllRefused();
+  });
+
+  // So the text that then asks to close the app has to name the photo as well (#747).
+  it('is the reason also while a photo is not saved yet', async () => {
+    const endHold = appFileSaveGuard().holdUnsavedPhoto();
+    expect((await runLiveRestore(request())).outcome).toEqual({
+      status: 'refused',
+      reason: 'photo-save-open',
+    });
+
+    markCheckStuck();
+
+    expect((await runLiveRestore(request())).outcome).toEqual(CHECK_STUCK);
+    endHold();
   });
 });

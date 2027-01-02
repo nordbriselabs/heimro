@@ -410,9 +410,9 @@ describe('a safety backup that failed (R8)', () => {
     const { text, actions } = show(RESTART_FIRST);
 
     expect(text).toContain('Die jetzigen Daten ließen sich auf diesem Gerät nicht öffnen');
-    expect(text.indexOf('gehen beim Schließen von Heimro verloren')).toBeLessThan(
-      text.indexOf(CLOSE_APP),
-    );
+    const warning = text.indexOf('gehen beim Schließen von Heimro verloren, vielleicht auch ein');
+    expect(warning).toBeGreaterThan(-1);
+    expect(warning).toBeLessThan(text.indexOf(CLOSE_APP));
     expect(text.indexOf(CLOSE_APP)).toBeLessThan(
       text.indexOf('mit demselben Backup erneut starten'),
     );
