@@ -21,6 +21,6 @@
     "@nordbrise/config": "workspace:*",
     "prettier": "^3",
     "turbo": "^2",
-    "typescript": "^5"
+    "typescript": "^7"
   }
 }
