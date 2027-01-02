@@ -2485,6 +2485,9 @@ export const de = {
     // Below a backup that failed for too little storage while the file is still there.
     takesStorage:
       'Auch die Datei für den Support belegt noch Speicher. Heimro löscht sie, wenn diese Seite verlassen wird. Wurde sie geteilt, damit warten, bis sie am Ziel angekommen ist. Danach hierher zurückkehren und das Backup erneut erstellen.',
+    // The same if deleting it failed or cannot run, so it may be gone (`notDeleted`).
+    mayTakeStorage:
+      'Vielleicht belegt auch die Datei für den Support noch Speicher. Heimro löscht sie, wenn diese Seite verlassen wird. Wurde sie geteilt, damit warten, bis sie am Ziel angekommen ist. Danach hierher zurückkehren und das Backup erneut erstellen.',
     // The title of Android's share dialog.
     shareDialogTitle: 'Daten für den Support teilen',
     failed: {

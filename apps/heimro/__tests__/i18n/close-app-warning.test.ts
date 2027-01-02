@@ -32,18 +32,21 @@ const WITHOUT_WARNING: Readonly<Record<string, readonly string[]>> = {
   // `unchanged` is the end that leaves forms open: `openForms` follows it, and no photo can be unsaved.
   'Only a part of a message at the end or in the middle of a restore: the screens were built anew before, or `openForms` names the loss.':
     [
-      'folderFallback.cause.database',
-      'folderFallback.cause.storedFiles',
-      'folderFallback.restartFirst',
       'restoreEnd.restart.closeApp',
       'restoreEnd.restart.restored',
       'restoreEnd.restart.unchanged',
       'restoreEnd.restart.unclear',
       'restoreEnd.undone.nextDevice',
     ],
+  'Only mentions an earlier restart and advises none.': [
+    'folderFallback.cause.database',
+    'folderFallback.cause.storedFiles',
+  ],
+  // `folderFallback.restartFirst` shows only for `no-handle`: SQLite could not open the database.
   'No data is open when it shows, so no form is and no photo can be taken.': [
     'backup.unavailable.notOpened',
     'backup.unavailable.storageFull',
+    'folderFallback.restartFirst',
     'restoreWithoutData.end.noResult',
     'restoreWithoutData.end.restart.unchanged',
     'restoreWithoutData.end.restart.unclear',
