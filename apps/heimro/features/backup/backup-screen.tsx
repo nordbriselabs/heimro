@@ -210,6 +210,11 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
     deletionOffer.restart();
     create();
   };
+  const shareCopies = (content: string): void => {
+    // Its message would say of the new file what holds only for one from before the delete (#748).
+    copiesDeletion.clear();
+    supportData.share('copies-before-restore', content);
+  };
   const manageStorage = useManageStorage(service.openStorageSettings, ask);
   const backupSupportState = supportStateOf(view, t);
   const supportState = backupSupportState ?? restore.supportState;
@@ -371,7 +376,7 @@ export function BackupScreen({ service, ask = askWithAlert }: BackupScreenProps)
         deletion={copiesDeletion}
         disabled={isBusy || copyBusy || isSharing || isDeleting}
         share={supportShares.copies}
-        onShare={isStuck ? null : (content) => supportData.share('copies-before-restore', content)}
+        onShare={isStuck ? null : shareCopies}
         manageStorage={manageStorage}
       />
       <PrivacySection

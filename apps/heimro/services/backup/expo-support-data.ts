@@ -151,15 +151,19 @@ function unlessStuckUnderLock(lock: DataLock): DataLock {
 }
 
 /**
- * Deletes the support data when the user leaves the screen, after a write still running. Loads
- * `FileStat`, so nothing is deleted through a link (`removeSupportData`). Never rejects: a
- * failure is logged in development builds, and the next start tries again.
+ * Deletes the support data when the user leaves the screen or it could not be shared, after a write
+ * still running. Loads `FileStat`, so nothing is deleted through a link (`removeSupportData`). Never
+ * rejects: a failure is logged in development builds, and the next start tries again.
+ *
+ * @returns whether everything is gone; if not, the file may still be there.
  */
-export async function discardLiveSupportData(): Promise<void> {
+export async function discardLiveSupportData(): Promise<boolean> {
   try {
     await discardSupportData(createExpoSupportDataFiles(), appDataLock());
+    return true;
   } catch (error) {
     reportInDevelopment(error);
+    return false;
   }
 }
 

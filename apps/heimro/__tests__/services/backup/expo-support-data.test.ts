@@ -362,7 +362,7 @@ describe('discardLiveSupportData', () => {
   it('deletes the support data', async () => {
     await writeLiveSupportData('snapshot-damaged');
 
-    await discardLiveSupportData();
+    await expect(discardLiveSupportData()).resolves.toBe(true);
 
     expect([...fake.tree.keys()].filter((key) => key.startsWith(SUPPORT))).toEqual([]);
   });
@@ -371,7 +371,7 @@ describe('discardLiveSupportData', () => {
     fake.tree.set(SUPPORT, bytes('a file'));
     const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    await expect(discardLiveSupportData()).resolves.toBeUndefined();
+    await expect(discardLiveSupportData()).resolves.toBe(false);
 
     expect(log).toHaveBeenCalledWith('Support data could not be deleted', {
       name: 'SupportFolderUnexpectedError',
@@ -397,7 +397,7 @@ describe('discardLiveSupportData', () => {
     fake.tree.set(ZIP, bytes('zip'));
     const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    await expect(discardLiveSupportData()).resolves.toBeUndefined();
+    await expect(discardLiveSupportData()).resolves.toBe(false);
 
     expect(log).toHaveBeenCalledWith('Support data could not be deleted', { name });
   });
@@ -410,7 +410,7 @@ describe('discardLiveSupportData', () => {
       fake.tree.set(SUPPORT, bytes('a file'));
       const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-      await expect(discardLiveSupportData()).resolves.toBeUndefined();
+      await expect(discardLiveSupportData()).resolves.toBe(false);
 
       expect(log).not.toHaveBeenCalled();
     } finally {

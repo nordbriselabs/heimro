@@ -157,7 +157,7 @@ async function open(
     openStorageSettings: () => Promise.resolve(true),
     discardSupportData: () => {
       calls.push('discard');
-      return Promise.resolve();
+      return Promise.resolve(true);
     },
     ...overrides,
     writeSupportData: (state) => {
@@ -389,6 +389,172 @@ describe('what is told', () => {
     expect(calls.at(-1)).toBe('discard');
     expect(screen.queryByText(LEAVE_LATER)).toBeNull();
     expect(screen.queryByText(SECTION)).toBeNull();
+  });
+});
+
+describe('the file once the copies are deleted (#748)', () => {
+  const STILL_HOLDS =
+    /^Die Datei für den Support liegt vielleicht noch auf diesem Gerät und enthält dann weiterhin/;
+  const NOT_DELETED =
+    /^Die Datei für den Support liegt vielleicht noch auf diesem Gerät. Sie ist nicht verschlüsselt/;
+  /** A part of `NOT_DELETED` that no other text has. */
+  const NOT_DELETED_PART = 'auf diesem Gerät. Sie ist nicht verschlüsselt';
+  const DELETED = 'Die Kopie aus der Nachfrage ist gelöscht.';
+  const notShared = () => Promise.reject(new Error('test: no dialog'));
+  const deletingAll: Partial<BackupService> = {
+    deleteCopiesBeforeRestore: () => Promise.resolve({ status: 'done', remains: 'nothing' }),
+  };
+  const deletingSome: Partial<BackupService> = {
+    deleteCopiesBeforeRestore: () => Promise.resolve({ status: 'done', remains: 'copies' }),
+  };
+
+  async function deleteNow(name: string): Promise<void> {
+    await press(name);
+    await answer('Löschen');
+  }
+
+  it('is named with the result, until the user leaves', async () => {
+    await open([ONE, NONE], deletingAll);
+    await shareNow(SHARE_ONE);
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
+
+    await deleteNow(DELETE_ONE);
+
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
+    expect(screen.getByText(STILL_HOLDS)).toBeOnTheScreen();
+    await blur();
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
+  });
+
+  it('is named if the delete left some of them', async () => {
+    await open([BOTH, ONE], deletingSome);
+    await shareNow(SHARE_BOTH);
+    await deleteNow(DELETE_BOTH);
+    expect(screen.getByText(STILL_HOLDS)).toBeOnTheScreen();
+  });
+
+  it('is named if it could neither be shared nor deleted', async () => {
+    await open([ONE, NONE], {
+      ...deletingAll,
+      shareSupportData: notShared,
+      discardSupportData: () => Promise.resolve(false),
+    });
+    await shareNow(SHARE_ONE);
+    await deleteNow(DELETE_ONE);
+    expect(screen.getByText(STILL_HOLDS)).toBeOnTheScreen();
+  });
+
+  /** Writes one file, then every further write fails with `error`. */
+  const thenFailing = (error: Error) =>
+    jest
+      .fn<BackupService['writeSupportData']>()
+      .mockImplementationOnce((state) => Promise.resolve(fileFor(state)))
+      .mockRejectedValue(error);
+  const WRITE_ERROR = new SupportDataError({ code: 'support-data-failed', reason: 'error' });
+
+  it.each<[string, Error, boolean, number]>([
+    ['is named if the next write fails and it cannot be deleted', WRITE_ERROR, false, 1],
+    ['is not named if the next write fails and it is deleted', WRITE_ERROR, true, 0],
+    ['is named if an operation hangs at the next write', new CheckStuckError(), false, 1],
+  ])('%s', async (_case, error, isDeletedThen, count) => {
+    await open([ONE, NONE], {
+      ...deletingAll,
+      writeSupportData: thenFailing(error),
+      shareSupportData: notShared,
+      discardSupportData: jest
+        .fn<() => Promise<boolean>>()
+        .mockResolvedValueOnce(false)
+        .mockResolvedValue(isDeletedThen),
+    });
+    await shareNow(SHARE_ONE);
+    await shareNow(SHARE_ONE);
+    expect(screen.queryAllByText(NOT_DELETED)).toHaveLength(count);
+
+    await deleteNow(DELETE_ONE);
+
+    expect(screen.queryAllByText(STILL_HOLDS)).toHaveLength(count);
+  });
+
+  it('is named in its own section if the write of the general support data fails', async () => {
+    // The backup reads the list again, too.
+    await open([ONE, ONE, NONE], {
+      ...deletingAll,
+      writeSupportData: thenFailing(WRITE_ERROR),
+      shareSupportData: notShared,
+      discardSupportData: () => Promise.resolve(false),
+    });
+    await press(CREATE);
+    await shareNow(SHARE_ONE);
+
+    await shareNow(SHARE_DATA);
+
+    expect(placeOf(FAILED_TITLE)).toBeLessThan(placeOf(SECTION));
+    expect(screen.getAllByText(NOT_DELETED)).toHaveLength(1);
+    expect(placeOf(NOT_DELETED_PART)).toBeGreaterThan(placeOf(SECTION));
+    await deleteNow(DELETE_ONE);
+    expect(screen.getByText(STILL_HOLDS)).toBeOnTheScreen();
+  });
+
+  it('is not named if it holds the general support data and the write of the copies fails', async () => {
+    await open([ONE, ONE, NONE], {
+      ...deletingAll,
+      writeSupportData: thenFailing(WRITE_ERROR),
+      discardSupportData: () => Promise.resolve(false),
+    });
+    await press(CREATE);
+    // Shared, so only the failed write tries to delete it.
+    await shareNow(SHARE_DATA);
+
+    await shareNow(SHARE_ONE);
+
+    expect(placeOf(FAILED_TITLE)).toBeGreaterThan(placeOf(SECTION));
+    expect(screen.getAllByText(NOT_DELETED)).toHaveLength(1);
+    expect(placeOf(NOT_DELETED_PART)).toBeLessThan(placeOf(SECTION));
+    await deleteNow(DELETE_ONE);
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
+  });
+
+  it('keeps the advice to stay if it was shared and an operation hangs at the next write', async () => {
+    await open([BOTH, ONE], {
+      ...deletingSome,
+      writeSupportData: thenFailing(new CheckStuckError()),
+    });
+    await shareNow(SHARE_BOTH);
+    await deleteNow(DELETE_BOTH);
+
+    await shareNow(SHARE_ONE);
+
+    expect(screen.getByText(/reagiert nicht mehr/)).toBeOnTheScreen();
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+  });
+
+  it('is not named if it is gone after a failed share', async () => {
+    await open([ONE, NONE], { ...deletingAll, shareSupportData: notShared });
+    await shareNow(SHARE_ONE);
+    await deleteNow(DELETE_ONE);
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
+  });
+
+  it('is not named if it holds the general support data', async () => {
+    // The backup reads the list again, too.
+    await open([ONE, ONE, NONE], deletingAll);
+    await press(CREATE);
+    await shareNow(SHARE_DATA);
+    await deleteNow(DELETE_ONE);
+    expect(screen.getByText(DELETED)).toBeOnTheScreen();
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
+  });
+
+  it('is not named if it was written after the delete', async () => {
+    await open([BOTH, ONE], deletingSome);
+    await deleteNow(DELETE_BOTH);
+    expect(screen.getByText(/^Heimro konnte nicht alles löschen/)).toBeOnTheScreen();
+
+    await shareNow(SHARE_ONE);
+
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+    expect(screen.queryByText(STILL_HOLDS)).toBeNull();
   });
 });
 

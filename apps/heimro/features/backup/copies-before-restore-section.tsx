@@ -54,7 +54,7 @@ export function CopiesBeforeRestoreSection(props: CopiesBeforeRestoreSectionProp
   const askToDelete = (): void => deletion.ask(copies);
   const deletionResult = copiesDeletionMessage(
     deletion.view,
-    { list, canRetry: canAct, askAgain: askToDelete },
+    { list, canRetry: canAct, askAgain: askToDelete, inSupportFile: share.file !== null },
     t,
   );
   const isDeleting = deletion.view.kind === 'deleting';

@@ -128,7 +128,7 @@ async function renderFailed(
     ...NO_RESTORE,
     discardSupportData: () => {
       calls.push('discard');
-      return Promise.resolve();
+      return Promise.resolve(true);
     },
     ...overrides,
     writeSupportData: (state) => {
@@ -248,7 +248,209 @@ describe('sharing support data', () => {
     ).toBeOnTheScreen();
     await press(SHARE);
 
+    expect(calls).toEqual([
+      'write snapshot-damaged',
+      `share ${FILE}`,
+      'discard',
+      'write snapshot-damaged',
+      `share ${FILE}`,
+    ]);
+    expect(screen.queryByText(FAILED_TITLE)).toBeNull();
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+  });
+});
+
+describe('the file after a failed share (#748)', () => {
+  const INCOMPLETE = 'Datei für den Support ist unvollständig';
+  const STILL_THERE =
+    /^Die Datei für den Support liegt vielleicht noch auf diesem Gerät. Sie ist nicht/;
+  const notShared = () => Promise.reject(new Error('test: no dialog'));
+  const incomplete = () => Promise.resolve(writtenFile({ folders: 1 }));
+
+  it('is deleted, and nothing is said about it any more', async () => {
+    const { calls } = await renderFailed({
+      writeSupportData: incomplete,
+      shareSupportData: notShared,
+    });
+
+    await press(SHARE);
+
+    expect(calls.at(-1)).toBe('discard');
+    expect(screen.getByText(FAILED_TITLE)).toBeOnTheScreen();
+    for (const text of [INCOMPLETE, STILL_THERE, LEAVE_LATER]) {
+      expect(screen.queryByText(text)).toBeNull();
+    }
+  });
+
+  it('is said to be there if it could not be deleted, also during a new backup', async () => {
+    const { calls } = await renderFailed({
+      writeSupportData: incomplete,
+      shareSupportData: notShared,
+      discardSupportData: () => Promise.resolve(false),
+    });
+
+    await press(SHARE);
+
+    expect(screen.getByText(STILL_THERE)).toBeOnTheScreen();
+    expect(screen.getByText(INCOMPLETE)).toBeOnTheScreen();
+    await press('Erneut versuchen');
+    expect(screen.queryByText(FAILED_TITLE)).toBeNull();
+    expect(screen.getByText(STILL_THERE)).toBeOnTheScreen();
+    await press(SHARE);
     expect(calls.filter((call) => call.startsWith('write'))).toHaveLength(2);
+    await blur();
+    expect(screen.queryByText(STILL_THERE)).toBeNull();
+  });
+
+  // The target of the first share may still be reading it.
+  it('stays if it was shared before, and the screen still says so', async () => {
+    const share = jest
+      .fn<() => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new Error('test: no dialog'));
+    const { calls } = await renderFailed({ shareSupportData: share });
+
+    await press(SHARE);
+    await press(SHARE);
+
+    expect(screen.getByText(FAILED_TITLE)).toBeOnTheScreen();
+    expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+    expect(calls).not.toContain('discard');
+  });
+
+  it.each([true, false])(
+    'changes nothing about a newer file if its delete ends late (deleted: %s)',
+    async (isDeleted) => {
+      const discarded = deferred<boolean>();
+      const share = jest
+        .fn<() => Promise<void>>()
+        .mockRejectedValueOnce(new Error('test: no dialog'))
+        .mockResolvedValue(undefined);
+      await renderFailed({
+        shareSupportData: share,
+        discardSupportData: () => discarded.promise,
+      });
+      await press(SHARE);
+      await press(SHARE);
+      expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+
+      discarded.resolve(isDeleted);
+      await settle();
+
+      expect(screen.getByText(LEAVE_LATER)).toBeOnTheScreen();
+      expect(screen.queryByText(STILL_THERE)).toBeNull();
+    },
+  );
+
+  /** Writes `first`, then every further write fails with `error`. */
+  const thenFailing = (error: Error, first = writtenFile()) =>
+    jest
+      .fn<() => Promise<WrittenSupportData>>()
+      .mockResolvedValueOnce(first)
+      .mockRejectedValue(error);
+  const WRITE_ERROR = new SupportDataError({ code: 'support-data-failed', reason: 'error' });
+
+  it.each([
+    ['stays named while it cannot be deleted', false],
+    ['is not named any more once it is deleted', true],
+  ])('%s, if the next write fails', async (_case, isDeletedThen) => {
+    const discardSupportData = jest
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(isDeletedThen);
+    await renderFailed({
+      writeSupportData: thenFailing(WRITE_ERROR, writtenFile({ folders: 1 })),
+      shareSupportData: notShared,
+      discardSupportData,
+    });
+    await press(SHARE);
+
+    await press(SHARE);
+
+    expect(screen.getByText(/ein unerwarteter Fehler/)).toBeOnTheScreen();
+    for (const text of [STILL_THERE, INCOMPLETE]) {
+      expect(screen.queryAllByText(text)).toHaveLength(isDeletedThen ? 0 : 1);
+    }
+    expect(discardSupportData).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays named while the next one is written', async () => {
+    await renderFailed({
+      writeSupportData: jest
+        .fn<() => Promise<WrittenSupportData>>()
+        .mockResolvedValueOnce(writtenFile())
+        .mockReturnValue(new Promise(() => undefined)),
+      shareSupportData: notShared,
+      discardSupportData: () => Promise.resolve(false),
+    });
+    await press(SHARE);
+
+    await press(SHARE);
+
+    expect(screen.getByText(WRITING)).toBeOnTheScreen();
+    expect(screen.getByText(STILL_THERE)).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['could not be deleted', () => Promise.resolve(false)],
+    ['waits for a delete that never runs', () => new Promise<boolean>(() => undefined)],
+  ])('stays named if it %s and an operation hangs', async (_case, discardSupportData) => {
+    await renderFailed({
+      writeSupportData: thenFailing(new CheckStuckError()),
+      shareSupportData: notShared,
+      discardSupportData,
+    });
+    await press(SHARE);
+
+    await press(SHARE);
+
+    expect(screen.getByText(/reagiert nicht mehr/)).toBeOnTheScreen();
+    expect(screen.getByText(STILL_THERE)).toBeOnTheScreen();
+  });
+
+  it('is not deleted once more if the user left before the next write failed', async () => {
+    let fail = (): void => undefined;
+    const discardSupportData = jest.fn(() => Promise.resolve(false));
+    await renderFailed({
+      writeSupportData: jest
+        .fn<() => Promise<WrittenSupportData>>()
+        .mockResolvedValueOnce(writtenFile())
+        .mockReturnValue(
+          new Promise((_resolve, reject) => {
+            fail = () => reject(WRITE_ERROR);
+          }),
+        ),
+      // Fails, so the screen still names the file when the next write begins.
+      discardSupportData,
+      shareSupportData: notShared,
+    });
+    await press(SHARE);
+    await press(SHARE);
+    await blur();
+    expect(discardSupportData).toHaveBeenCalledTimes(2);
+
+    fail();
+    await settle();
+
+    expect(discardSupportData).toHaveBeenCalledTimes(2);
+  });
+
+  // A second delete could run after the user came back and take away the file of the new visit.
+  it('is deleted only once if the user left before the share failed', async () => {
+    let fail = (): void => undefined;
+    const { calls } = await renderFailed({
+      shareSupportData: () =>
+        new Promise((_resolve, reject) => {
+          fail = () => reject(new Error('test: no dialog'));
+        }),
+    });
+    await press(SHARE);
+    await blur();
+
+    fail();
+    await settle();
+
+    expect(calls.filter((call) => call === 'discard')).toHaveLength(1);
     expect(screen.queryByText(FAILED_TITLE)).toBeNull();
   });
 });
@@ -500,17 +702,21 @@ describe('a new backup while the shared file is still there', () => {
     expect(screen.queryByText(TAKES_STORAGE)).toBeNull();
   });
 
-  it('says so too for a file whose share failed, without asking to wait for it', async () => {
+  it.each([
+    ['says so too for a file that could be neither shared nor deleted', false],
+    ['says nothing about storage once the file whose share failed is deleted', true],
+  ])('%s, without asking to wait for it', async (_case, isDeleted) => {
     await renderFailed({
       create: thenEnding(Promise.resolve(NO_SPACE)),
       shareSupportData: () => Promise.reject(new Error('test: no dialog')),
+      discardSupportData: () => Promise.resolve(isDeleted),
     });
     await press(SHARE);
     expect(screen.queryByText(LEAVE_LATER)).toBeNull();
 
     await press('Erneut versuchen');
 
-    expect(screen.getByText(TAKES_STORAGE)).toBeOnTheScreen();
+    expect(screen.queryAllByText(TAKES_STORAGE)).toHaveLength(isDeleted ? 0 : 1);
     expect(screen.queryByText(LEAVE_LATER)).toBeNull();
   });
 

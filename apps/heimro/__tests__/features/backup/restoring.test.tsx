@@ -228,7 +228,7 @@ function fakeService(overrides: Partial<BackupService> = {}): BackupService {
     discardSafetyBackupCopy: () => Promise.resolve(),
     writeSupportData: () => new Promise(() => undefined),
     shareSupportData: () => Promise.resolve(),
-    discardSupportData: () => Promise.resolve(),
+    discardSupportData: () => Promise.resolve(true),
     isRestoreOffered: () => true,
     createFileChoice: () =>
       createBackupFileChoice({

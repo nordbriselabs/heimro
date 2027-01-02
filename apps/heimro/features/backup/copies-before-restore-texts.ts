@@ -54,6 +54,8 @@ export interface CopiesDeletionMessageInput {
   readonly canRetry: boolean;
   /** Asks to delete the copies the list has now. */
   readonly askAgain: () => void;
+  /** Whether a support data file with such copies, written before the delete, is still on the device. */
+  readonly inSupportFile: boolean;
 }
 
 /** How the last delete ended, or null while there is nothing to say. */
@@ -68,13 +70,22 @@ export function copiesDeletionMessage(
       return null;
     case 'deleted': {
       const line = t('backup.copiesBeforeRestore.delete.deleted', { count: view.facts.length });
-      return { tone: 'plain', title: null, lines: [line], buttons: [] };
+      const lines = [line, ...supportFileLines(input, t)];
+      return { tone: 'plain', title: null, lines, buttons: [] };
     }
     case 'failed':
       return failedMessage(view.again, input, t);
     case 'not-deleted':
       return notDeletedMessage(view.reason, t);
   }
+}
+
+/** That deleted copies are still in the support data file (#748). */
+function supportFileLines(
+  { inSupportFile }: CopiesDeletionMessageInput,
+  t: TFunction,
+): readonly string[] {
+  return inSupportFile ? [t('backup.copiesBeforeRestore.delete.inSupportFile')] : [];
 }
 
 /** The texts of the other lists, but where they speak of one entry. */
@@ -94,11 +105,8 @@ function notDeletedMessage(reason: NotDeletedReason, t: TFunction): Message {
 }
 
 /** Some may be gone. What the list shows is said only once it was read again. */
-function failedMessage(
-  again: boolean,
-  { list, canRetry, askAgain }: CopiesDeletionMessageInput,
-  t: TFunction,
-): Message {
+function failedMessage(again: boolean, input: CopiesDeletionMessageInput, t: TFunction): Message {
+  const { list, canRetry, askAgain } = input;
   const isListed = list?.status === 'read' && list.copies.length > 0;
   const isGone = canRetry && list?.status === 'read' && !isListed;
   return {
@@ -108,6 +116,7 @@ function failedMessage(
       t('backup.copiesBeforeRestore.delete.failed'),
       ...(canRetry && isListed ? [t('backup.copiesBeforeRestore.delete.stillListed')] : []),
       ...(isGone ? [t('backup.copiesBeforeRestore.delete.notListed')] : []),
+      ...supportFileLines(input, t),
       // Never that deleting the app helps: these can be the only copies.
       ...(again && !isGone ? [t('backup.kept.laterOrSupport')] : []),
     ],
