@@ -19,6 +19,8 @@ it.each([
   'dataOperation.cleanupFailed.message',
   'restoreEnd.noResult',
   'restoreStart.reason.photo-save-open',
+  'safeMode.message.repairRestartRequired',
+  'safeMode.message.repairRestartRequiredWaysOut',
 ] as const)('warns of what is lost before it asks to close the app: %s', (key) => {
   const text = i18n.t(key);
 
