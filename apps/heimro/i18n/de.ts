@@ -1958,7 +1958,7 @@ export const de = {
       label: '{{name}} löschen',
       // While it waits for the data lock or deletes. The last sentences are the way out if it hangs.
       waiting:
-        'Heimro löscht, sobald kein anderer Vorgang mehr läuft. Diese Seite so lange geöffnet lassen: Wer sie verlässt, bricht das Löschen ab. Dauert es länger als einige Minuten, diese Seite verlassen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und erneut löschen.',
+        'Heimro löscht, sobald kein anderer Vorgang mehr läuft. Diese Seite so lange geöffnet lassen: Wer sie verlässt, bricht das Löschen ab. Dauert es länger als einige Minuten, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann diese Seite verlassen und Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und erneut löschen.',
       confirm: {
         backupTitle: 'Backup löschen?',
         furtherCopyTitle: 'Kopie löschen?',
@@ -2024,9 +2024,9 @@ export const de = {
         cancelled:
           'Diese Seite wurde verlassen, bevor das Löschen begonnen hat. Zum Löschen noch einmal auf „Löschen“ tippen.',
         restartRequired:
-          'Vielleicht ist eine Wiederherstellung noch nicht abgeschlossen. Dann kann jede Kopie die letzte sein, deshalb löscht Heimro gerade nichts. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Kommt dieser Hinweis dann wieder, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+          'Vielleicht ist eine Wiederherstellung noch nicht abgeschlossen. Dann kann jede Kopie die letzte sein, deshalb löscht Heimro gerade nichts. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen. Kommt dieser Hinweis dann wieder, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
         checkStuck:
-          'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart kann Heimro deshalb nichts löschen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und erneut löschen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+          'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart kann Heimro deshalb nichts löschen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und erneut löschen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       },
     },
     // In the message about a backup or a restore that failed for too little storage (#291, ADR-0034 §4):
@@ -2122,7 +2122,7 @@ export const de = {
           'Heimro kann dieses Sicherheits-Backup gerade nicht lesen. Es kann trotzdem vollständig sein. Vor dem Löschen erneut versuchen oder Heimro ganz schließen und wieder öffnen.',
         // Instead of the share buttons while an operation hangs (`backup.unavailable.checkStuck`).
         checkStuck:
-          'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart kann Heimro deshalb kein Sicherheits-Backup teilen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und erneut teilen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+          'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart kann Heimro deshalb kein Sicherheits-Backup teilen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und erneut teilen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
         // Never that there are none.
         unreadable: {
           title: 'Sicherheits-Backups nicht gelesen',
@@ -2351,13 +2351,13 @@ export const de = {
         'Auf dem Gerät ist zu wenig Speicher frei, deshalb konnte Heimro die Daten nicht öffnen und auch kein Backup erstellen. Die Daten sind sicher. Nicht mehr benötigte Dateien oder Apps löschen, dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren.',
       // A failed rollback, also in the middle of a session (`safeMode.message.restartRequired`).
       restartRequired:
-        'Beim Zugriff auf die Daten ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Die Daten sind sicher. Bis zum Neustart lässt sich kein Backup erstellen, damit nichts Halbfertiges hineingerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und das Backup erneut erstellen.',
+        'Beim Zugriff auf die Daten ist ein Fehler aufgetreten, und Heimro konnte den Vorgang nicht sauber abbrechen. Die Daten sind sicher. Bis zum Neustart lässt sich kein Backup erstellen, damit nichts Halbfertiges hineingerät. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und das Backup erneut erstellen.',
       // Never "unchanged": a repair may have finished a restore just before (#305).
       notOpened:
         'Heimro konnte die Daten beim Start nicht öffnen und deshalb auch kein Backup erstellen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Klappt es wieder nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       // Never "unchanged": a restore can hang after the data was exchanged as well (#503).
       checkStuck:
-        'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart lässt sich deshalb kein Backup erstellen. Auch Sicherheits-Backups und Daten für den Support lassen sich bis dahin nicht teilen. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. War es eine Wiederherstellung, stellt Heimro dabei fest, welche Daten gelten. Danach das Backup erneut erstellen oder teilen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+        'Ein Backup oder eine Wiederherstellung reagiert nicht mehr. Bis zum Neustart lässt sich deshalb kein Backup erstellen. Auch Sicherheits-Backups und Daten für den Support lassen sich bis dahin nicht teilen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen. War es eine Wiederherstellung, stellt Heimro dabei fest, welche Daten gelten. Danach das Backup erneut erstellen oder teilen. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
     },
     contactSupport: 'Support kontaktieren',
     manageStorage: 'Speicher verwalten',
@@ -2524,7 +2524,7 @@ export const de = {
     restartRequired: {
       title: 'Bitte Heimro neu starten',
       message:
-        'Backup und Wiederherstellung sind gerade nicht möglich. Eine Wiederherstellung ist noch nicht abgeschlossen, Heimro schließt sie beim nächsten Start ab. Die Daten sind sicher. Heimro dazu ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen.',
+        'Backup und Wiederherstellung sind gerade nicht möglich. Eine Wiederherstellung ist noch nicht abgeschlossen, Heimro schließt sie beim nächsten Start ab. Die Daten sind sicher. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen.',
     },
     cleanupFailed: {
       backupTitle: 'Backup nicht gestartet',
@@ -2532,7 +2532,7 @@ export const de = {
       // Never "unchanged": the cleanup also stops because `data/` is missing and `restore-staging/` may be
       // the only data (ADR-0012, addendum on #393). It changes nothing of the data in any case.
       message:
-        'Vor einem Backup und vor einer Wiederherstellung räumt Heimro Reste früherer Vorgänge weg. Das hat nicht geklappt. An den Daten hat Heimro dabei nichts geändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Hilft auch das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
+        'Vor einem Backup und vor einer Wiederherstellung räumt Heimro Reste früherer Vorgänge weg. Das hat nicht geklappt. An den Daten hat Heimro dabei nichts geändert. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen. Hilft auch das nicht, den Support kontaktieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren.',
       retry: 'Erneut versuchen',
       support: 'Support kontaktieren',
     },
@@ -2634,14 +2634,15 @@ export const de = {
       repairFailed:
         'Eine Wiederherstellung wurde unterbrochen, und Heimro konnte sie nicht zu Ende bringen. Deshalb zeigt Heimro keine Daten an. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät.\n\nErneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, das Telefon neu starten.\n\nAuch Speicher freigeben kann helfen: Nicht mehr benötigte Dateien oder Apps löschen und erneut versuchen. Heimro selbst und die Daten von Heimro dabei nicht löschen, sonst gehen die Daten verloren. Auch keine Backups löschen.\n\nErscheint diese Meldung immer noch, Heimro aktualisieren. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
       // Also for other causes than a failed restore, so it names none (#305, ADR-0046 §5).
+      // A restore that ends before the swap locks the data but leaves the forms of other tabs open (#758).
       repairRestartRequired:
-        'Heimro kann gerade nicht sicher auf die Daten zugreifen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, das Telefon neu starten. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
+        'Heimro kann gerade nicht sicher auf die Daten zugreifen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen. Erscheint diese Meldung wieder, das Telefon neu starten. Hilft auch das nicht, vorhandene Backups teilen und den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
       // On the backup screen, whose buttons share what is left; what to try next is on Home.
       repairFailedWaysOut:
         'Eine Wiederherstellung wurde unterbrochen, und Heimro konnte sie nicht zu Ende bringen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Solange das so ist, ist kein neues Backup möglich. Unter „Home“ steht, was jetzt helfen kann. Hilft das nicht, den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
       // The same place once only a restart helps: the restored data may be complete by then.
       repairRestartRequiredWaysOut:
-        'Heimro kann gerade nicht sicher auf die Daten zugreifen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Bis zum Neustart ist kein neues Backup möglich. Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, das Telefon neu starten. Hilft auch das nicht, den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
+        'Heimro kann gerade nicht sicher auf die Daten zugreifen. Heimro hat die Daten nicht gelöscht, sie liegen weiter auf diesem Gerät. Bis zum Neustart ist kein neues Backup möglich. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen. Erscheint diese Meldung wieder, das Telefon neu starten. Hilft auch das nicht, den Support kontaktieren. Die App und ihre Daten nicht löschen und die App nicht neu installieren: Auf diesem Gerät kann die letzte Kopie der Daten liegen.',
       unexpected:
         'Beim Öffnen der Daten ist ein unerwarteter Fehler aufgetreten. Heimro zeigt deshalb keine Daten an und verändert nichts an ihnen. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen. Erscheint diese Meldung wieder, Heimro aktualisieren. Die App nicht löschen und nicht neu installieren, sonst gehen die Daten verloren. Ein Backup, das jetzt erstellt wird, kann ein früheres Backup auf diesem Gerät ersetzen.',
     },
@@ -2856,6 +2857,7 @@ export const de = {
       },
       cancelled:
         'Aus dem Backup wurde nichts übernommen, und an den anderen Daten auf dem Gerät hat sich nichts geändert. Um das Backup doch zu übernehmen, die Wiederherstellung erneut starten.',
+      // Without data no form opens and no photo is taken, so nothing is lost by closing the app (#758).
       noResult:
         'Beim Start der Wiederherstellung ist ein unerwarteter Fehler aufgetreten. An den Daten auf dem Gerät hat sich nichts geändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und die Wiederherstellung noch einmal starten. Hilft auch das nicht, den Support kontaktieren.',
       restart: {
@@ -2917,7 +2919,7 @@ export const de = {
     fallbackDeclined:
       'Die Daten sind unverändert. Heimro konnte die bisherigen Daten nicht vollständig lesen und deshalb kein Sicherheits-Backup davon anlegen. Ohne Zustimmung, sie nur als Ordner auf dem Gerät zu behalten, stellt Heimro nichts wieder her. Um das Backup doch zu übernehmen, die Wiederherstellung erneut starten und bei dieser Frage zustimmen.',
     noResult:
-      'Beim Start der Wiederherstellung ist ein unerwarteter Fehler aufgetreten. Die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Dann Heimro wieder öffnen und die Wiederherstellung noch einmal starten. Hilft auch das nicht, den Support kontaktieren.',
+      'Beim Start der Wiederherstellung ist ein unerwarteter Fehler aufgetreten. Die Daten sind unverändert. Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen. Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen. Dann Heimro ganz schließen: die App-Übersicht öffnen und Heimro nach oben wegwischen. Heimro wieder öffnen und die Wiederherstellung noch einmal starten. Hilft auch das nicht, den Support kontaktieren.',
     // Only closing the app completely helps.
     restart: {
       title: 'Bitte Heimro neu starten',
@@ -3007,8 +3009,9 @@ export const de = {
     // Before `closeApp`. It promises nothing: some of these causes come back after a restart.
     retryFirst:
       'Erneut versuchen. Klappt es wieder nicht, kann ein Neustart von Heimro helfen, sicher ist das aber nicht.',
-    // Not "save them first": some of these states refuse every save. The photo because of `check-stuck`, which
-    // is found before anyone asks for an unsaved photo (#747).
+    // Not "save them first": some of these states refuse every save. The photo because
+    // `check-stuck` is found before anyone asks for an unsaved one (#747), and because after a
+    // reason with "Erneut versuchen" one can be taken before the restart (#758).
     unsavedInput:
       'Nicht gespeicherte Eingaben gehen beim Schließen von Heimro verloren, vielleicht auch ein gerade aufgenommenes Foto. Wichtiges deshalb vorher an einem anderen Ort notieren und ein fehlendes Foto danach neu aufnehmen.',
     // The repair at the start can have finished the earlier restore, with the same backup.
